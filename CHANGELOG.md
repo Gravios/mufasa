@@ -8,6 +8,40 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ## Session 2026-11-26 — paw placements from the TactileArena plates
 
+**122md — `tactile_paws.py`: grams and the body-weight check.**
+* User: "Where do I find the body weights?", then "Do the body weight check".
+* Inputs:
+  * `--calibration`: TactileArena's `calibration_0_450.json`, with PCHIP knots per hardware board id
+    (summed packet values → g; the top is about 410–420 g).
+  * `--mass`: their `mass.csv` (M/D/Y rows, a column per rat; interpolated to the session's day),
+    or `--annotations`.
+* Outputs:
+  * Per footfall, `peak_g`, `mean_g` and `peak_bw`: the board's grams, shared out by the
+    footfall's part of the board's pressed taxels. They are NaN while the board is past its
+    calibrated range.
+  * Per session, `weight_check` in the metadata and the summary: standing and walking seconds, the
+    share of time past the calibrated top, and the median reading as a share of body weight
+    otherwise.
+  * `load_share` per footfall: its share of everything on the plates, needing no calibration.
+* Results on the five sessions with plates here:
+  * Standing: past the calibrated top 33–86 % of the time; otherwise 48–93 % of body weight, lower
+    at the runway's ends.
+  * Walking: 46–68 % of body weight in total, and single footfalls peak at a median 21–38 %, about
+    half the usual rat value.
+  * No creep (a long contact's late/early load: median 0.89–1.10). The curves came from fingertip
+    presses and, per their README, were not validated on paws.
+  * So the grams serve relative comparisons, not forces.
+* Forces as label evidence:
+  * `load_share` while standing (hind 43 %, fore 26 %; 83 % right alone) changed nothing
+    (132/141).
+  * Treating light midline touches as tail cost one label (131).
+  * Neither is used.
+* The tracker's per-footfall confidence is now the footfall's own evidence for its paw among the
+  four. The beam's margin had come out as 1.0 everywhere.
+* `tests/smoke_122ma_tactile_paws.py`: 16 checks, adding a linear calibration and a two-weighing
+  `mass.csv`. A footfall's grams are worked out independently (0.0 % off), and the day's weight
+  is interpolated.
+
 **122mc — `tactile_paws.py`: the four paws tracked through the session, using the body's girdles and movement; 93.6 % right on the blind labels.**
 * User: "Can we use the biomechanical model and the movement dynamics to better label the
   paws?", then "Do it".

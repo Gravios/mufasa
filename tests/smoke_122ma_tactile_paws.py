@@ -335,6 +335,43 @@ def main() -> int:
               f"({v.match.sum()}/{len(v)}; footprints within {v.distance_mm.max():.1f} mm), the homography used",
               rc6 == 0 and len(v) == len(truth) and v.match.mean() >= 0.9 and "blind labels, 1 sessions" in out6
               and i7["floor"]["source"].endswith("_homography.mat"))
+        # grams: a calibration (linear here: 1 g per 1000 summed) and the rats' weights
+        cal = td / "cal.json"
+        cal.write_text(json.dumps({"boards": {f"board{h}": {"pixel_sum_knots": [0, 1_000_000],
+                                                             "force_g_knots": [0, 1000]} for h in (1, 2, 3, 4)}}))
+        (ann / "mass.csv").write_text(",rat8,rat9\n02/20/2026,350,380\n03/10/2026,370,420\n")
+        rc7, out7 = run(td / "fdlc" / f"{stem}.cam1-triplet.fdlc.parquet", "--tactile", tg, "--out", td / "grams",
+                        "--no-qc", "--calibration", cal, "--mass", ann / "mass.csv")
+        dg, ig = TP.read_paws(td / "grams" / f"{stem}.cam1.paws.parquet")
+        df_, meta_ = TP.load_tactile(tg)
+        rw_ = TP.Runway(df_, meta_)
+        _, pieces_ = TP.find_contacts(rw_)
+        # expected, written out: per bin, the board's packets' mean summed value / 1000 g, shared out by
+        # the footprint's part of that board's pressed taxels; the stance's peak
+        packet_sum = {}
+        for hid, grp in df_.groupby("board_id"):
+            k = TP.LAYOUT.index(int(hid))
+            b = np.minimum((grp.t.to_numpy() / rw_.dt).astype(int), rw_.n_bins - 1)
+            sums = np.array([np.asarray(v, float).sum() for v in grp.value])
+            for bb, ss in pd.Series(sums).groupby(b).mean().items():
+                packet_sum[(bb, k)] = ss
+        board_load = {}
+        for bb in np.unique(pieces_.bin):
+            a, z = rw_.starts[bb], rw_.starts[bb + 1]
+            for k in range(4):
+                sel = (rw_.flat[a:z] % 256) // 64 == k
+                board_load[(bb, k)] = rw_.val[a:z][sel].sum()
+        pg = [(r.contact, packet_sum.get((r.bin, int(r.col // 64)), np.nan) / 1000 * r.load
+               / board_load[(r.bin, int(r.col // 64))]) for r in pieces_.itertuples()]
+        expect = pd.DataFrame(pg, columns=["contact", "g"]).groupby("contact").g.max()
+        walk = dg[dg.paw.isin(TP.PAWS) & dg.moving]
+        err = np.abs(walk.peak_g.to_numpy() - walk.contact.map(expect).to_numpy()) / walk.peak_g.to_numpy()
+        wc = ig["weight_check"]
+        check(f"--calibration/--mass: each footfall's grams from its board's ({np.nanmedian(err):.1%} off) and as a "
+              f"share of the day's weight (rat9 on 1 March: {wc['body_g']:.0f} g, between weighings); the check in "
+              f"the metadata and the report", rc7 == 0 and np.nanmedian(err) < 0.02 and abs(wc["body_g"] - 400) < 1
+              and np.allclose(dg.peak_bw, dg.peak_g / 400, equal_nan=True) and "weight 400 g" in out7
+              and {"standing_s", "standing_over_range", "standing_bw", "walking_bw"} <= set(wc))
         rc4, out4 = run(td / "fdlc", "--tactile-root", td / "nowhere", "--out", td / "batch2")
         check("a session without plates is skipped with a reason", "no tactile-grid file found" in out4)
     return report()

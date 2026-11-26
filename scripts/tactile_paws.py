@@ -66,6 +66,28 @@ How
    (93.6 %; 124 without tracking); TactileArena's own pipeline, before curation (their
    ``audit_only_pipeline_label``), gets 79 of 141 (56 %) on the same sessions.
 
+6. **Grams and body weight** (``--calibration``, TactileArena's ``calibration_0_450.json``;
+   ``--mass``, their ``mass.csv``, or ``--annotations``). Each board's summed values go through its
+   calibration curve as TactileArena did, and each footfall gets its share of its board: ``peak_g``,
+   ``mean_g``, ``peak_bw`` (of the day's weight, interpolated between weighings). The summary and
+   the metadata hold a weight check: standing and walking time, how often a board was past its
+   calibrated top (about 410–420 g), and the median reading as a share of body weight otherwise.
+   On the five sessions tried, the plates don't weigh the rat reliably:
+
+   * standing, a board is past its calibrated top 33–86 % of the time (a whole rat on one board
+     reads at least its weight), and the readable rest gives 48–93 % of it, lower near the runway's
+     ends, where the rat partly stands off the plates;
+   * walking, the total reads 46–68 % of body weight, and single footfalls peak at a median 21–38 %
+     (a rat's paw normally peaks at roughly twice that);
+   * the sensors don't creep (a long contact's load late vs early: median 0.89–1.10), so the
+     difference is more likely contact geometry: the curves were made with a fingertip, and their
+     README says they weren't validated for paws.
+
+   Use the grams for relative comparisons (left against right, a session against the same rat's
+   others), not as forces. ``load_share`` (a footfall's share of everything on the plates, needing no
+   calibration) separates standing hind paws (median 43 %) from fore paws (26 %) but made no
+   difference to the labels, so it is reported, not used.
+
 Usage
 -----
 ::
@@ -76,8 +98,9 @@ Usage
     python scripts/tactile_paws.py /data/fdlc/thakorN-wl-tactgrid/ --tactile-root /cloud/server/source/tactile-grid \\
         --video-root /cloud/server/source/video --workers 4
     # with TactileArena's annotations (annotations.zip): homographies for paw positions exact on the
-    # floor, and the blind manual labels to check against
-    python scripts/tactile_paws.py … --annotations /data/tactilearena/annotations
+    # floor, the blind manual labels to check against, and the weights; with their calibration, grams
+    python scripts/tactile_paws.py … --annotations /data/tactilearena/annotations \
+        --calibration /path/to/tactilearena.github.io/data/calibration_0_450/calibration_0_450.json
 
 With ``--video`` (or ``--video-root``), the QC figure shows frames with the contacts drawn on them.
 The tracking is taken to be in the video's pixels divided by ``video width / --track-width`` (640:
@@ -232,6 +255,18 @@ class _UF:
             self.p[max(a, b)] = min(a, b)
 
 
+def load_share(contacts: pd.DataFrame, pieces: pd.DataFrame) -> np.ndarray:
+    """Each contact's mean share of the load on the whole runway while it is down (0–1; needs no
+    calibration). Standing, hind paws carry more than fore paws (on the blind-labelled sessions, a
+    median 43 % against 26 %); walking, they don't differ. As evidence for the labels it made no
+    difference, so it is reported, not used."""
+    if pieces.empty:
+        return np.full(len(contacts), np.nan)
+    tot = pieces.groupby("bin").load.sum()
+    share = (pieces.load / pieces.bin.map(tot)).groupby(pieces.contact).mean()
+    return contacts.contact.map(share).to_numpy(float)
+
+
 def find_contacts(rw: Runway, bridge: float = 0.02, min_dur: float = 0.03, min_area: int = 4):
     """Contacts (connected in space and, within ``bridge``, in time). Returns (table, pieces): the
     table has one row per contact; ``pieces`` has one row per contact per bin (its load and centroid
@@ -300,6 +335,91 @@ def find_contacts(rw: Runway, bridge: float = 0.02, min_dur: float = 0.03, min_a
     pieces["col"], pieces["row"] = pieces.sc / pieces.load, pieces.sr / pieces.load
     pieces = pieces[["contact", "bin", "load", "col", "row"]].reset_index(drop=True)
     return table.drop(columns="root"), pieces
+
+
+# ---------------------------------------------------------------------------------------------
+# Grams, and the body-weight check
+# ---------------------------------------------------------------------------------------------
+def load_calibration(path) -> dict:
+    """TactileArena's board calibration (``data/calibration_0_450/calibration_0_450.json``): per
+    hardware id, the knots mapping a board's summed taxel values to grams."""
+    c = json.loads(Path(path).read_text())["boards"]
+    return {int(k.replace("board", "")): (np.asarray(v["pixel_sum_knots"], float), np.asarray(v["force_g_knots"], float))
+            for k, v in c.items()}
+
+
+def board_grams(df: pd.DataFrame, rw: Runway, cal: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Each board's load in grams in each time bin, calibrated as TactileArena did: the sum of every
+    value a packet reports (below 4096), averaged over the bin's packets, through the board's PCHIP
+    curve. Returns (grams (bins, 4 left → right), over (bins, 4): above the calibrated range, where
+    grams is NaN). Bins with no packet are NaN and not over."""
+    from scipy.interpolate import PchipInterpolator
+    g = np.full((rw.n_bins, len(LAYOUT)), np.nan)
+    over = np.zeros((rw.n_bins, len(LAYOUT)), bool)
+    for hid, grp in df.groupby("board_id"):
+        k = LAYOUT.index(int(hid))
+        x, y = cal[int(hid)]
+        sums = np.fromiter((np.asarray(v, float)[np.asarray(v) < 4096].sum() for v in grp.value), float, len(grp))
+        b = np.minimum((grp.t.to_numpy() / rw.dt).astype(np.int64), rw.n_bins - 1)
+        n = np.bincount(b, minlength=rw.n_bins)
+        mean = np.bincount(b, weights=sums, minlength=rw.n_bins) / np.maximum(n, 1)
+        col = np.where(mean < x[0], 0.0, np.nan)
+        inr = (mean >= x[0]) & (mean <= x[-1])
+        col[inr] = PchipInterpolator(x, y)(mean[inr])
+        col[n == 0] = np.nan
+        g[:, k] = col
+        over[:, k] = (mean > x[-1]) & (n > 0)
+    return g, over
+
+
+def body_weight(mass_csv, rat: str, ymd: str) -> float:
+    """The rat's weight (g) on the day, interpolated between weighings (TactileArena's
+    ``annotations/mass.csv``: a row per day, M/D/Y, a column per rat); NaN if the rat isn't there."""
+    m = pd.read_csv(mass_csv, index_col=0)
+    if rat not in m:
+        return float("nan")
+    days = pd.to_datetime(m.index, format="%m/%d/%Y")
+    s = m[rat].to_numpy(float)
+    ok = np.isfinite(s)
+    t = pd.Timestamp(ymd).value
+    return float(np.interp(t, days.asi8[ok], s[ok]))
+
+
+def weight_check(g, over, rw: Runway, speed_mm_s, bw: float) -> dict:
+    """What the plates read against the body weight: standing (centre of pressure under 30 mm/s,
+    something on the plates) and walking (over 80 mm/s). A board past its calibration's top (about
+    410–420 g, the weight of a whole rat) can't be read; those bins are counted, not guessed."""
+    tot = np.nansum(g, 1)
+    anyover = over.any(1)
+    data = ~np.isnan(g).all(1) | anyover
+    on = data & ((tot > 50) | anyover)
+    out = {"body_g": round(bw, 1)}
+    for name, m in (("standing", on & (speed_mm_s < 30)), ("walking", on & (speed_mm_s > 80))):
+        readable = m & ~anyover & ~np.isnan(g).any(1)
+        out[f"{name}_s"] = round(float(m.sum() * rw.dt), 1)
+        out[f"{name}_over_range"] = round(float(anyover[m].mean()), 3) if m.any() else float("nan")
+        out[f"{name}_bw"] = round(float(np.median(tot[readable]) / bw), 3) if readable.any() and bw > 0 else float("nan")
+    return out
+
+
+def contact_grams(pieces: pd.DataFrame, rw: Runway, g: np.ndarray, over: np.ndarray) -> pd.DataFrame:
+    """Each contact's peak and mean load in grams: its board's grams in each bin, shared out by the
+    contacts' summed values on that board. NaN where its board was past the calibrated range."""
+    if pieces.empty:
+        return pd.DataFrame(columns=["peak_g", "mean_g"])
+    k = np.clip((pieces.col.to_numpy() // 64).astype(int), 0, len(LAYOUT) - 1)
+    b = pieces.bin.to_numpy()
+    board_of = (rw.flat % COLS) // 64
+    key = rw.bin_of * len(LAYOUT) + board_of
+    board_load = pd.Series(rw.val.astype(float)).groupby(key).sum()
+    bl = pd.Series(b * len(LAYOUT) + k).map(board_load).to_numpy(float)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        grams = g[b, k] * pieces.load.to_numpy() / bl
+    beyond = over[b, k]
+    t = pd.DataFrame({"contact": pieces.contact, "g": grams, "beyond": beyond})
+    agg = t.groupby("contact").agg(peak_g=("g", "max"), mean_g=("g", "mean"), beyond=("beyond", "any"))
+    agg.loc[agg.beyond, ["peak_g", "mean_g"]] = np.nan          # its board went past the calibration
+    return agg[["peak_g", "mean_g"]]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -602,8 +722,7 @@ def track_paws(t_on, t_off, pos_mm, fore_logit, left_fore, left_hind, ax, lat, w
       (twice the spread across a change between walking and standing);
     * the gait: successive walking footfalls follow LH → LF → RH → RF, or diagonal pairs.
 
-    Returns (paw index, score margin over the best labelling giving that footfall another paw, as a
-    probability)."""
+    Returns (paw index, the footfall's own evidence for that paw as a probability among the four)."""
     n = len(t_on)
     if n == 0:
         return np.zeros(0, int), np.zeros(0)
@@ -656,15 +775,11 @@ def track_paws(t_on, t_off, pos_mm, fore_logit, left_fore, left_hind, ax, lat, w
             beams.append(c)
             if len(beams) >= beam:
                 break
-    best = beams[0]
-    labs = np.array(best[1])
-    # confidence: the best score among final beams that label i differently, as a margin
-    conf = np.ones(n)
-    for i in range(n):
-        alt = [b[0] for b in beams if b[1][i] != labs[i]]
-        if alt:
-            conf[i] = 1 / (1 + np.exp(-(best[0] - max(alt))))
-    return labs, conf
+    labs = np.array(beams[0][1])
+    # confidence: what the footfall's own evidence gives the chosen paw, among the four
+    p = np.exp(ev - ev.max(1, keepdims=True))
+    p /= p.sum(1, keepdims=True)
+    return labs, p[np.arange(n), labs]
 
 
 def assign(contacts: pd.DataFrame, P, cam_t, H, names, lmin, alternate: float, path=None, dt: float = 0.005, H_floor=None,
@@ -1015,7 +1130,8 @@ def parse_tracking_name(path: Path) -> tuple[str, int | None]:
 
 def run_session(tracking, tactile, out_dir=None, video=None, homography=None, camera=None, dt=0.005,
                 bridge=0.02, alternate=0.5, lmin=0.6, track_width=640, names=None, qc=True, mirror=False,
-                video_size=(1920, 1080), blind_labels=None, gait=True, track=True) -> dict:
+                video_size=(1920, 1080), blind_labels=None, gait=True, track=True, calibration=None,
+                mass=None) -> dict:
     t0 = time.time()
     tracking, tactile = Path(tracking), Path(tactile)
     names = {**DEFAULT_NAMES, **(names or {})}
@@ -1032,6 +1148,7 @@ def run_session(tracking, tactile, out_dir=None, video=None, homography=None, ca
         print(f"  note: {n_track} tracked frames, {len(cam_t)} camera timestamps; matching by frame number")
     rw = Runway(df, meta, dt=dt)
     contacts, pieces = find_contacts(rw, bridge=bridge)
+    contacts["load_share"] = load_share(contacts, pieces)
     cop, load = rw.cop(cam_t)
     centre = trunk_centre(P, names, lmin)[: len(cam_t)]
     _, ef, _, _ = body_frame(P, cam_t, cam_t, names, lmin)
@@ -1050,11 +1167,23 @@ def run_session(tracking, tactile, out_dir=None, video=None, homography=None, ca
             H_floor = np.asarray(homography, float)
     d = assign(contacts, P, cam_t, H, names, lmin, alternate, path=cop_path(rw), dt=dt, H_floor=H_floor, gait=gait,
                track=track)
+    weight = {}
+    if calibration is not None:
+        cal = load_calibration(calibration) if not isinstance(calibration, dict) else calibration
+        g, over = board_grams(df, rw, cal)
+        cg = contact_grams(pieces, rw, g, over)
+        d["peak_g"], d["mean_g"] = d.contact.map(cg.peak_g), d.contact.map(cg.mean_g)
+        bw = body_weight(mass, str(meta.get("rat", stem.split("-")[-3])), str(meta.get("date", stem.split("-")[-2]))) \
+            if mass is not None else float("nan")
+        if np.isfinite(bw):
+            d["peak_bw"] = d.peak_g / bw
+            cp, cv = cop_path(rw)
+            weight = weight_check(g, over, rw, np.nan_to_num(np.linalg.norm(cv, axis=1)), bw)
     d.insert(1, "session", stem)
     d["col_mm"], d["row_mm"] = d.col * PITCH_MM, d.row * PITCH_MM
     d = d[["session", "contact", "paw", "confidence", "t_on", "t_off", "dur", "t_peak", "col", "row", "col_mm", "row_mm",
-           "x", "y", "axial", "lateral", "forward_mm", "side_mm", "speed_mm_s", "moving", "area_mm2", "peak_load", "load_integral", "gap",
-           "part_of"]]
+           "x", "y", "axial", "lateral", "forward_mm", "side_mm", "speed_mm_s", "moving", "area_mm2", "peak_load", "load_integral",
+           "load_share", "gap", "part_of"] + [c for c in ("peak_g", "mean_g", "peak_bw") if c in d]]
     out_dir = Path(out_dir) if out_dir else tracking.parent
     out_dir.mkdir(parents=True, exist_ok=True)
     base = f"{stem}.cam{cam}"
@@ -1067,6 +1196,7 @@ def run_session(tracking, tactile, out_dir=None, video=None, homography=None, ca
                       ("given matrix" if H_floor is not None else "the markers' registration (no homography given)"),
                       "maps": "runway (column, row) taxels -> tracking pixels, on the floor; x, y and the paw markers"},
             "dt": dt, "bridge": bridge, "alternate": alternate, "likelihood_min": lmin, "markers": names,
+            "weight_check": weight, "calibration": str(calibration) if calibration is not None else None,
             "layout": {"rows": ROWS, "cols": COLS, "pitch_mm": PITCH_MM, "board_ids_left_to_right": list(LAYOUT)}}
     _write(d, out_dir / f"{base}.paws.parquet", info)
     Hf = H_floor if H_floor is not None else H
@@ -1090,7 +1220,7 @@ def run_session(tracking, tactile, out_dir=None, video=None, homography=None, ca
         val = {"labels": len(m), "correct": int(m.match.sum()), "accuracy": round(float(m.match.mean()), 3)}
     return {"session": stem, "status": "ok", "contacts": len(d), **{p: int(counts.get(p, 0)) for p in (*PAWS, "tail", "off", "?")},
             "residual_px": round(reg["residual_px"], 2), "px_per_mm": round(reg["scale_px_per_mm"], 4),
-            "rotation_deg": round(reg["rotation_deg"], 2), "mirror": reg["mirror"], **val,
+            "rotation_deg": round(reg["rotation_deg"], 2), "mirror": reg["mirror"], **val, **weight,
             "seconds": round(time.time() - t0, 1),
             "out": str(out_dir / f"{base}.paws.parquet")}
 
@@ -1204,7 +1334,11 @@ def main(argv=None) -> int:
     ap.add_argument("--homography-dir", help="TactileArena's annotations/homographies/: each session's is found by "
                     "its video's name")
     ap.add_argument("--blind-labels", help="TactileArena's annotations/blind_labels/: check the paws against them")
-    ap.add_argument("--annotations", help="TactileArena's annotations/ folder: its homographies/ and blind_labels/")
+    ap.add_argument("--annotations", help="TactileArena's annotations/ folder: its homographies/, blind_labels/ "
+                    "and mass.csv")
+    ap.add_argument("--calibration", help="TactileArena's data/calibration_0_450/calibration_0_450.json: loads in "
+                    "grams, and the body-weight check (with --mass or --annotations)")
+    ap.add_argument("--mass", help="TactileArena's annotations/mass.csv: the rats' weights by day")
     ap.add_argument("--no-track", action="store_true", help="don't track the four paws through the session; "
                     "label per limb pair and walking bout instead")
     ap.add_argument("--no-gait", action="store_true", help="with --no-track: without the walking sequence")
@@ -1271,7 +1405,8 @@ def main(argv=None) -> int:
         jobs.append(dict(tracking=f, tactile=tac, out_dir=a.out, video=vid, homography=hom, camera=a.camera, dt=a.dt,
                          bridge=a.bridge, alternate=a.alternate, lmin=a.likelihood, track_width=a.track_width,
                          names=names, qc=not a.no_qc, mirror=mirror, video_size=(vw, vh), blind_labels=blind,
-                         gait=not a.no_gait, track=not a.no_track))
+                         gait=not a.no_gait, track=not a.no_track, calibration=a.calibration,
+                         mass=a.mass or (Path(a.annotations) / "mass.csv" if a.annotations else None)))
     if a.workers > 1 and len(jobs) > 1:
         with ProcessPoolExecutor(a.workers) as ex:
             for r in ex.map(_job, jobs):
@@ -1302,6 +1437,9 @@ def _report(r: dict) -> None:
         print(f"{r['session']}: {r['status']}")
         return
     v = f"; blind labels: {r['correct']}/{r['labels']} right ({r['accuracy']:.0%})" if "labels" in r else ""
+    if "body_g" in r:
+        v += (f"; weight {r['body_g']:.0f} g: standing {r['standing_s']:.0f} s, past the calibration "
+              f"{r['standing_over_range']:.0%}, else reads {r['standing_bw']:.0%} of it")
     print(f"{r['session']}: {r['contacts']} contacts (LF {r['LF']}, RF {r['RF']}, LH {r['LH']}, RH {r['RH']}, "
           f"tail {r['tail']}, off-body {r['off']}, ? {r['?']}); registration {r['residual_px']} px, "
           f"{r['px_per_mm']} px/mm, {r['rotation_deg']}°{' mirrored' if r['mirror'] else ''}{v}; {r['seconds']} s")
