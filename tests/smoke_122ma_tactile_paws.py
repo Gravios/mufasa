@@ -228,7 +228,8 @@ def main() -> int:
         check(f"the paws are right: walking {acc_w:.0%} ({w.sum()}), standing {acc_s:.0%} ({(~w).sum()})",
               acc_w >= 0.9 and acc_s >= 0.9)
         order, n = TP.walking_order(d)
-        check(f"the walking check (LH → LF → RH → RF): {order:.0%} of {n} steps", order >= 0.85 and n >= 20)
+        check(f"the walking sequence (LH → LF → RH → RF) reads as walked: {order:.0%} of {n} steps",
+              order >= 0.85 and n >= 20)
         noise = d[(d.col < 8) & (d.row > 55)]
         check(f"the stray taxels, far from the animal, are 'off' ({noise.paw.tolist()})",
               len(noise) == 1 and noise.paw.iloc[0] == "off")
@@ -293,6 +294,23 @@ def main() -> int:
         check("--homography-dir: each session's homography found by its video's name; one without uses the markers'",
               rc5 == 0 and i5["floor"]["source"].endswith("120000_homography.mat")
               and i6["floor"]["source"].startswith("the markers'") and "no homography in" in out5)
+        # TactileArena's annotations folder: the homographies and the blind labels, by the video's time
+        ann = td / "annotations"
+        (ann / "blind_labels").mkdir(parents=True)
+        (ann / "homographies").symlink_to(td / "hom")
+        bl = pd.DataFrame({"labeler": "VL", "recording": "x",
+                           "label": truth.paw.map({v: k for k, v in TP.LABEL_NAMES.items()}),
+                           "start_time": truth.t_on, "end_time": truth.t_off,
+                           "centroid_x": [q[0] / 2 + 1 for q in truth.pos_mm], "centroid_y": [q[1] / 2 + 1 for q in truth.pos_mm]})
+        bl.to_csv(ann / "blind_labels" / "2026_03_01_rat9_camera_0_20260301_120000_blind_VL.csv", index=False)
+        rc6, out6 = run(td / "fdlc", "--tactile-root", td / "tactile", "--out", td / "batch4", "--no-qc",
+                        "--annotations", ann)
+        v = pd.read_csv(td / "batch4" / f"{stem}.cam1.paws-validation.csv")
+        _, i7 = TP.read_paws(td / "batch4" / f"{stem}.cam1.paws.parquet")
+        check(f"--annotations: the blind labels found by the session's time (any camera) and checked "
+              f"({v.match.sum()}/{len(v)}; footprints within {v.distance_mm.max():.1f} mm), the homography used",
+              rc6 == 0 and len(v) == len(truth) and v.match.mean() >= 0.9 and "blind labels, 1 sessions" in out6
+              and i7["floor"]["source"].endswith("_homography.mat"))
         rc4, out4 = run(td / "fdlc", "--tactile-root", td / "nowhere", "--out", td / "batch2")
         check("a session without plates is skipped with a reason", "no tactile-grid file found" in out4)
     return report()

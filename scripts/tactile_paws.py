@@ -42,19 +42,23 @@ How
    (``--homography`` / ``--homography-dir``, from ``annotations.zip``); ``x``, ``y`` and the paw
    markers then use them. The view is taken as not mirrored against the runway (TactileArena's
    rig); ``--mirror auto`` tests both.
-4. **Labels.** While walking (the COP moving faster than 80 mm/s), a footfall is placed against
-   the walking path just after touch-down: fore ahead of the COP and hind behind (a two-group split
-   per session), and left or right of it. Standing still, against the markers instead: along the
-   hips (0) → shoulder (1) axis and across it (+ = the animal's left, from the hip markers). Both
-   give evidence for the side when both are there. Left and right are then decided per limb pair
-   over the session at once (exact max-product on a tree): two contacts of a pair on the floor
-   together are opposite paws, and in walking (within ``--alternate`` s) the sides alternate.
-   Contacts out of a paw's reach are ``off``, or ``tail`` when on the tail's markers; contacts on
-   the midline behind the hips are the tail. Short contacts beside a longer one take its paw.
-5. **A check.** ``walking order`` in the summary: of successive footfalls while walking, the share
-   following the walking sequence LH → LF → RH → RF. Fore/hind and the two pairs' sides are
-   decided independently, so it is a check, not a constraint; it reads lower when the rat trots or
-   stops and starts.
+4. **Labels.** Fore or hind: while walking (the COP moving faster than 80 mm/s), ahead of or
+   behind the COP just after touch-down; and along the hips (0) → shoulder (1) axis of the markers.
+   Each is split in two per session and the two added as evidence. Left or right: beside the
+   walking path, and across the body axis (+ = the animal's left, from the hip markers). Then:
+
+   * per limb pair over the whole session (exact max-product on a tree): two contacts of a pair on
+     the floor together are opposite paws, and in walking (within ``--alternate`` s) they alternate;
+   * within each walking bout, the four paws as a sequence (Viterbi): mostly LH → LF → RH → RF,
+     or diagonal pairs when trotting (``--no-gait`` leaves this out).
+
+   Contacts out of a paw's reach are ``off``, or ``tail`` on the tail's markers; on the midline
+   behind the hips, the tail. Short contacts beside a longer one take its paw.
+5. **Checking.** With TactileArena's blind manual labels (``--blind-labels``, or ``--annotations``
+   for the whole ``annotations/`` folder), each session's labels are compared with them
+   (``<stem>.camK.paws-validation.csv``, and the summary). On the five sessions tried, 124 of 141
+   (88 %); TactileArena's own pipeline, before curation (their ``audit_only_pipeline_label``),
+   gets 79 of 141 (56 %) on the same sessions.
 
 Usage
 -----
@@ -65,8 +69,9 @@ Usage
     # all tracked sessions under a folder, finding each one's plates under the tactile root
     python scripts/tactile_paws.py /data/fdlc/thakorN-wl-tactgrid/ --tactile-root /cloud/server/source/tactile-grid \\
         --video-root /cloud/server/source/video --workers 4
-    # with TactileArena's homographies (annotations.zip), for paw positions exact on the floor
-    python scripts/tactile_paws.py … --homography-dir /data/tactilearena/annotations/homographies
+    # with TactileArena's annotations (annotations.zip): homographies for paw positions exact on the
+    # floor, and the blind manual labels to check against
+    python scripts/tactile_paws.py … --annotations /data/tactilearena/annotations
 
 With ``--video`` (or ``--video-root``), the QC figure shows frames with the contacts drawn on them.
 The tracking is taken to be in the video's pixels divided by ``video width / --track-width`` (640:
@@ -540,9 +545,39 @@ def cop_path(rw: Runway, smooth: float = 0.15, min_load: float = 14000):
     return out, v
 
 
+CYCLE = ("LH", "LF", "RH", "RF")                 # the walking sequence
+# P(next footfall | this one), by steps along the cycle: +1 the walking sequence, +3 (= −1) the
+# diagonal partner first (trotting), +2 the other girdle's opposite paw, 0 the same paw again
+GAIT_STEP = {1: 0.6, 3: 0.23, 2: 0.15, 0: 0.02}
+
+
+def gait_sequence(fore_logit: np.ndarray, left_logit: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The most likely paws for a bout's footfalls in onset order (indices into CYCLE), and each
+    one's evidence-alone probability of that paw."""
+    n = len(fore_logit)
+    pf = 1 / (1 + np.exp(-np.clip(fore_logit, -30, 30)))
+    pl = 1 / (1 + np.exp(-np.clip(np.nan_to_num(left_logit), -30, 30)))
+    pf, pl = np.clip(pf, 1e-3, 1 - 1e-3), np.clip(pl, 1e-3, 1 - 1e-3)
+    fore = np.array([k in (1, 3) for k in range(4)])
+    left = np.array([k in (0, 1) for k in range(4)])
+    E = np.log(np.where(fore, pf[:, None], 1 - pf[:, None])) + np.log(np.where(left, pl[:, None], 1 - pl[:, None]))
+    T = np.log(np.array([[GAIT_STEP[(j - i) % 4] for j in range(4)] for i in range(4)]))
+    V = E[0] - np.log(4)
+    back = np.zeros((n, 4), int)
+    for t in range(1, n):
+        c = V[:, None] + T
+        back[t] = c.argmax(0)
+        V = c.max(0) + E[t]
+    out = np.zeros(n, int)
+    out[-1] = int(V.argmax())
+    for t in range(n - 1, 0, -1):
+        out[t - 1] = back[t, out[t]]
+    return out, np.exp(E[np.arange(n), out])
+
+
 def assign(contacts: pd.DataFrame, P, cam_t, H, names, lmin, alternate: float, path=None, dt: float = 0.005, H_floor=None,
            walk_mm_s: float = 80.0, off_body: float = 0.6, min_stance: float = 0.08, fragment_mm: float = 16.0,
-           lateral_mm: float = 10.0) -> pd.DataFrame:
+           lateral_mm: float = 10.0, gait: bool = True) -> pd.DataFrame:
     """Label each contact LF, RF, LH, RH, tail, off (away from the animal) or ? (no markers).
 
     While walking (the centre of pressure moving faster than ``walk_mm_s``), a footfall is placed
@@ -603,6 +638,9 @@ def assign(contacts: pd.DataFrame, P, cam_t, H, names, lmin, alternate: float, p
     known = np.isfinite(ax) & np.isfinite(lat) & (L > 5)
     # out of a paw's reach: far from the body, or beside / beyond it in the body's frame
     reach = (near <= off_body) & (np.abs(lat) <= 0.5) & (ax > -0.4) & (ax < 1.7)
+    # walking fast, the markers can lag the body; a contact in step with the walking path is a paw
+    with np.errstate(invalid="ignore"):
+        reach |= walking & (fwd > -70) & (fwd < 130) & (np.abs(side_mm) < 45)
     on_tail = known & ~reach & (near_t < 0.15)                    # the tail lying on the runway
     off = known & ~reach & ~on_tail
     tl = marker_at(P, names["tail"], tm, cam_t, lmin)
@@ -620,25 +658,25 @@ def assign(contacts: pd.DataFrame, P, cam_t, H, names, lmin, alternate: float, p
     conf = np.full(len(d), np.nan)
     paw[tail], paw[off] = "tail", "off"
     if limb.sum() >= 4:
-        is_hind = np.zeros(len(d), bool)
-        p_fh = np.full(len(d), 0.5)
-        # walking: ahead of / behind the centre of pressure
+        # fore or hind: the evidence of the walking path (ahead of / behind the centre of pressure)
+        # and of the markers (along the hips → shoulder axis), each split in two per session, added
+        # as log-odds
+        long_ = d.dur.to_numpy() >= min_stance
+        fore_logit = np.zeros(len(d))
         wk = limb & on_path
-        if wk.sum() >= 6:
-            bnd, spr = split_fore_hind(fwd[wk], w[wk] / w[wk].mean(), init=(-30.0, 40.0))
-            is_hind[wk] = fwd[wk] < bnd
-            p_fh[wk] = 1 / (1 + np.exp(-np.abs(fwd[wk] - bnd) / (spr / 2)))
-        else:
-            wk[:] = False
-        # standing (or too few walking contacts): along the body axis
-        st = limb & ~wk & known
-        if st.any():
-            fit = limb & known & walking
-            if fit.sum() < 12:
-                fit = limb & known
+        fit = wk & long_
+        if fit.sum() >= 6:
+            bnd, spr = split_fore_hind(fwd[fit], w[fit] / w[fit].mean(), init=(-10.0, 60.0))
+            fore_logit[wk] += np.clip((fwd[wk] - bnd) / (spr / 2), -4, 4)
+        mk = limb & known & (ax > -0.4) & (ax < 1.7)
+        fit = mk & long_ & walking
+        if fit.sum() < 12:
+            fit = mk & long_
+        if fit.sum() >= 4:
             bnd, spr = split_fore_hind(ax[fit], w[fit] / w[fit].mean())
-            is_hind[st] = ax[st] < bnd
-            p_fh[st] = 1 / (1 + np.exp(-np.abs(ax[st] - bnd) / (spr / 2)))
+            fore_logit[mk] += np.clip((ax[mk] - bnd) / (spr / 2), -4, 4)
+        is_hind = limb & (fore_logit < 0)
+        p_fh = 1 / (1 + np.exp(-np.abs(fore_logit)))
         sig = 0.5 * max(np.nanmedian(np.abs(lat[limb & known])) if (limb & known).any() else 0.1, 0.05)
         logit = np.where(np.isfinite(lat), lat / sig, 0.0) + np.where(on_path, np.nan_to_num(side_mm) / lateral_mm, 0.0)
         for hind in (False, True):
@@ -649,6 +687,20 @@ def assign(contacts: pd.DataFrame, P, cam_t, H, names, lmin, alternate: float, p
             for i, s_, c_ in zip(idx, side, cc):
                 paw[i] = ("L" if s_ == 1 else "R") + ("H" if hind else "F")
                 conf[i] = c_ * p_fh[i]
+        if gait:
+            # walking bouts: the four paws together, as a sequence (Viterbi over the footfalls in
+            # onset order): mostly the walking sequence LH → LF → RH → RF, or its reverse pairing
+            # when trotting; rarely the same paw twice
+            seq = np.flatnonzero(limb & on_path & long_)
+            seq = seq[np.argsort(d.t_on.to_numpy()[seq], kind="stable")]
+            t_on = d.t_on.to_numpy()
+            bouts = np.split(seq, np.flatnonzero(np.diff(t_on[seq]) > alternate) + 1) if len(seq) else []
+            for bout in bouts:
+                if len(bout) < 3:
+                    continue
+                lab, pp = gait_sequence(fore_logit[bout], logit[bout])
+                for i, k, q in zip(bout, lab, pp):
+                    paw[i], conf[i] = CYCLE[k], q
     moving = walking
     # short contacts beside a longer one of a paw (a toe re-touching, a footprint split in two) are
     # that paw's
@@ -672,9 +724,9 @@ NEXT_PAW = {"LH": "LF", "LF": "RH", "RH": "RF", "RF": "LH"}       # the rat's wa
 
 
 def walking_order(d: pd.DataFrame, min_stance: float = 0.08, max_gap: float = 0.5) -> tuple[float, int]:
-    """A check needing no labels: of successive footfalls while walking, the share that follow the
-    walking sequence LH → LF → RH → RF → LH. Fore and hind are assigned independently, so a high
-    share means they were assigned consistently. Returns (share, transitions counted)."""
+    """Of successive footfalls while walking, the share that follow the walking sequence
+    LH → LF → RH → RF → LH: how much of the walking was a lateral-sequence walk (the labels lean on
+    it within bouts, so it is a description, not a check). Returns (share, transitions counted)."""
     w = d[d.paw.isin(PAWS) & d.moving.astype(bool) & (d.dur >= min_stance) & (d.part_of < 0)].sort_values("t_on")
     if len(w) < 2:
         return float("nan"), 0
@@ -849,7 +901,7 @@ def parse_tracking_name(path: Path) -> tuple[str, int | None]:
 
 def run_session(tracking, tactile, out_dir=None, video=None, homography=None, camera=None, dt=0.005,
                 bridge=0.02, alternate=0.5, lmin=0.6, track_width=640, names=None, qc=True, mirror=False,
-                video_size=(1920, 1080)) -> dict:
+                video_size=(1920, 1080), blind_labels=None, gait=True) -> dict:
     t0 = time.time()
     tracking, tactile = Path(tracking), Path(tactile)
     names = {**DEFAULT_NAMES, **(names or {})}
@@ -882,7 +934,7 @@ def run_session(tracking, tactile, out_dir=None, video=None, homography=None, ca
             H_floor = load_homography(homography, video_size=video_size, track_width=track_width)
         else:
             H_floor = np.asarray(homography, float)
-    d = assign(contacts, P, cam_t, H, names, lmin, alternate, path=cop_path(rw), dt=dt, H_floor=H_floor)
+    d = assign(contacts, P, cam_t, H, names, lmin, alternate, path=cop_path(rw), dt=dt, H_floor=H_floor, gait=gait)
     d.insert(1, "session", stem)
     d["col_mm"], d["row_mm"] = d.col * PITCH_MM, d.row * PITCH_MM
     d = d[["session", "contact", "paw", "confidence", "t_on", "t_off", "dur", "t_peak", "col", "row", "col_mm", "row_mm",
@@ -915,10 +967,15 @@ def run_session(tracking, tactile, out_dir=None, video=None, homography=None, ca
         qc_figure(out_dir / f"{base}.paws-qc.png", d, reg, rw, Hf, P, cam_t, names, lmin, video=video, scale=scale,
                   title=stem)
     counts = d.paw.value_counts().to_dict()
-    order, n_order = walking_order(d)
+    val = {}
+    if blind_labels is not None:
+        m = validate(d, blind_labels)
+        m.insert(0, "session", stem)
+        m.to_csv(out_dir / f"{base}.paws-validation.csv", index=False)
+        val = {"labels": len(m), "correct": int(m.match.sum()), "accuracy": round(float(m.match.mean()), 3)}
     return {"session": stem, "status": "ok", "contacts": len(d), **{p: int(counts.get(p, 0)) for p in (*PAWS, "tail", "off", "?")},
             "residual_px": round(reg["residual_px"], 2), "px_per_mm": round(reg["scale_px_per_mm"], 4),
-            "rotation_deg": round(reg["rotation_deg"], 2), "mirror": reg["mirror"], "walking_order": round(order, 3), "walking_steps": n_order,
+            "rotation_deg": round(reg["rotation_deg"], 2), "mirror": reg["mirror"], **val,
             "seconds": round(time.time() - t0, 1),
             "out": str(out_dir / f"{base}.paws.parquet")}
 
@@ -951,6 +1008,46 @@ def find_partner(root: Path | None, stem: str, pattern: str) -> Path | None:
     if root is None:
         return None
     hits = sorted(Path(root).rglob(f"{stem}{pattern}"))
+    return hits[0] if hits else None
+
+
+LABEL_NAMES = {"FL": "LF", "FR": "RF", "HL": "LH", "HR": "RH"}       # TactileArena's → ours
+
+
+def validate(d: pd.DataFrame, labels_csv) -> pd.DataFrame:
+    """Compare with TactileArena's blind manual labels (``annotations/blind_labels/*.csv``: label
+    FL/FR/HL/HR, start/end time on the plates' clock, centroid in 1-based runway taxels). Each label
+    is matched to the contact on the floor during it nearest its centroid."""
+    b = pd.read_csv(labels_csv)
+    rows = []
+    for _, r in b.iterrows():
+        c = d[(d.t_on <= r.end_time) & (d.t_off >= r.start_time)]
+        truth = LABEL_NAMES.get(str(r.label), str(r.label))
+        if c.empty:
+            rows.append((truth, None, np.nan, np.nan, r.start_time, np.nan))
+            continue
+        dist = np.hypot(c.col - (r.centroid_x - 1), c.row - (r.centroid_y - 1)).to_numpy()
+        j = int(dist.argmin())
+        rows.append((truth, c.paw.iloc[j], dist[j] * PITCH_MM, c.t_on.iloc[j] - r.start_time, r.start_time,
+                     int(c.contact.iloc[j])))
+    m = pd.DataFrame(rows, columns=["label", "paw", "distance_mm", "onset_diff_s", "t_label", "contact"])
+    m["match"] = (m.paw == m.label) & (m.distance_mm <= 10)
+    return m
+
+
+def _session_time(tactile: Path, cam) -> str | None:
+    """``20260211_200452`` from the session's video name (both cameras share it)."""
+    try:
+        fn = load_tactile_meta(tactile)["cameras"][str(cam)]["filename"]
+    except (KeyError, TypeError):
+        return None
+    m = re.search(r"(\d{8}_\d{6})", str(fn))
+    return m.group(1) if m else None
+
+
+def find_blind_labels(folder, tactile: Path, cam) -> Path | None:
+    ts = _session_time(tactile, cam)
+    hits = sorted(Path(folder).rglob(f"*_camera_?_{ts}_blind_*.csv")) if ts else []
     return hits[0] if hits else None
 
 
@@ -990,6 +1087,10 @@ def main(argv=None) -> int:
                     "*_homography.mat, or a 3x3 matrix (.npy/.json/text) mapping runway (column,row) → tracking px")
     ap.add_argument("--homography-dir", help="TactileArena's annotations/homographies/: each session's is found by "
                     "its video's name")
+    ap.add_argument("--blind-labels", help="TactileArena's annotations/blind_labels/: check the paws against them")
+    ap.add_argument("--annotations", help="TactileArena's annotations/ folder: its homographies/ and blind_labels/")
+    ap.add_argument("--no-gait", action="store_true", help="label walking footfalls one by one, without the "
+                    "walking sequence")
     ap.add_argument("--video-size", default="1920x1080", help="the full video's size, for the .mat homographies")
     ap.add_argument("--mirror", choices=("no", "yes", "auto"), default="no",
                     help="the camera's view mirrored against the runway? no for TactileArena (default); auto tries both")
@@ -1039,13 +1140,18 @@ def main(argv=None) -> int:
             _report(results[-1])
             continue
         hom = a.homography
-        if a.homography_dir:
-            hom = find_homography(a.homography_dir, tac, cam if a.camera is None else a.camera)
+        cam_ = cam if a.camera is None else a.camera
+        hdir = a.homography_dir or (Path(a.annotations) / "homographies" if a.annotations else None)
+        if hdir:
+            hom = find_homography(hdir, tac, cam_)
             if hom is None:
-                print(f"{stem}: no homography in {a.homography_dir} for its video; using the markers' registration")
+                print(f"{stem}: no homography in {hdir} for its video; using the markers' registration")
+        bdir = a.blind_labels or (Path(a.annotations) / "blind_labels" if a.annotations else None)
+        blind = find_blind_labels(bdir, tac, cam_) if bdir else None
         jobs.append(dict(tracking=f, tactile=tac, out_dir=a.out, video=vid, homography=hom, camera=a.camera, dt=a.dt,
                          bridge=a.bridge, alternate=a.alternate, lmin=a.likelihood, track_width=a.track_width,
-                         names=names, qc=not a.no_qc, mirror=mirror, video_size=(vw, vh)))
+                         names=names, qc=not a.no_qc, mirror=mirror, video_size=(vw, vh), blind_labels=blind,
+                         gait=not a.no_gait))
     if a.workers > 1 and len(jobs) > 1:
         with ProcessPoolExecutor(a.workers) as ex:
             for r in ex.map(_job, jobs):
@@ -1056,6 +1162,10 @@ def main(argv=None) -> int:
             r = _job(j)
             results.append(r)
             _report(r)
+    checked = [r for r in results if "labels" in r]
+    if checked:
+        n_l, n_c = sum(r["labels"] for r in checked), sum(r["correct"] for r in checked)
+        print(f"blind labels, {len(checked)} sessions: {n_c}/{n_l} right ({n_c / n_l:.1%})")
     n_ok = sum(r["status"] == "ok" for r in results)
     n_fail = sum(r["status"].startswith("failed") for r in results)
     print(f"{n_ok} done, {len(results) - n_ok - n_fail} skipped, {n_fail} failed")
@@ -1071,10 +1181,10 @@ def _report(r: dict) -> None:
     if r["status"] != "ok":
         print(f"{r['session']}: {r['status']}")
         return
+    v = f"; blind labels: {r['correct']}/{r['labels']} right ({r['accuracy']:.0%})" if "labels" in r else ""
     print(f"{r['session']}: {r['contacts']} contacts (LF {r['LF']}, RF {r['RF']}, LH {r['LH']}, RH {r['RH']}, "
-          f"tail {r['tail']}, off-body {r['off']}, ? {r['?']}); registration {r['residual_px']} px, {r['px_per_mm']} px/mm, "
-          f"{r['rotation_deg']}°{' mirrored' if r['mirror'] else ''}; walking order {r['walking_order']:.0%} of "
-          f"{r['walking_steps']} steps; {r['seconds']} s")
+          f"tail {r['tail']}, off-body {r['off']}, ? {r['?']}); registration {r['residual_px']} px, "
+          f"{r['px_per_mm']} px/mm, {r['rotation_deg']}°{' mirrored' if r['mirror'] else ''}{v}; {r['seconds']} s")
 
 
 if __name__ == "__main__":

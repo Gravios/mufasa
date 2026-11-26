@@ -8,6 +8,31 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ## Session 2026-11-26 — paw placements from the TactileArena plates
 
+**122mb — `tactile_paws.py`: checked against TactileArena's blind labels; 88 % right.**
+* The user sent `annotations.zip` (homographies, blind manual labels, corrected contacts).
+* Taxel layout confirmed: the blind labels' footprint centroids match our contacts to 0.2–0.3
+  taxels, and their onsets to about 10 ms.
+* Accuracy on the five sessions with plates here was 118/141 (83.7 %) as delivered in 122ma. The
+  changes below bring it to 124/141 (87.9 %). TactileArena's own uncurated pipeline label
+  (`audit_only_pipeline_label`) gets 79/141 (56 %) on the same sessions, and 72 % over all 81.
+  * Fore/hind now adds the walking path's evidence (ahead of or behind the COP) to the markers'
+    (along the body axis), each split per session on stances ≥ 80 ms only. Before, the path decided
+    alone while walking, and hind paws landing about 20 mm ahead of the COP were called fore.
+  * Walking fast, the markers lag. A contact in step with the walking path (−70…130 mm ahead,
+    within 45 mm beside) is now a paw, not `off`.
+  * Each walking bout's four paws are solved as a sequence (Viterbi): LH → LF → RH → RF mostly,
+    diagonal pairs when trotting, the same paw twice rarely. `--no-gait` turns this off (87.2 %
+    without it).
+* `--annotations DIR` uses `homographies/` (floor positions) and `blind_labels/`.
+  `--blind-labels DIR` alone also works. Each session's `<stem>.camK.paws-validation.csv` lists
+  label, paw, distance and onset. The summary has `labels`, `correct` and `accuracy`, plus a
+  total. Blind labels are found by the session's time, on either camera, since they live on the
+  plates' clock.
+* The "walking order" share leaves the report; the labels now lean on the sequence.
+  `walking_order()` stays as a description.
+* `tests/smoke_122ma_tactile_paws.py`: 14 checks, adding `--annotations` with synthetic blind
+  labels.
+
 **122ma — `scripts/tactile_paws.py`: each footfall on the runway, labelled LF/RF/LH/RH from the plates and the FreeDLC body markers.**
 * User: "fdlc data, can you register the paw placement from the plates now? … Or a script I can run
   on my side?"
