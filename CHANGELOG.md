@@ -6,6 +6,47 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ---
 
+## Session 2026-11-26 — paw placements from the TactileArena plates
+
+**122ma — `scripts/tactile_paws.py`: each footfall on the runway, labelled LF/RF/LH/RH from the plates and the FreeDLC body markers.**
+* User: "fdlc data, can you register the paw placement from the plates now? … Or a script I can run
+  on my side?"
+* The runway is built with TactileArena's taxel layout, taken from their `docs/data.md` and
+  pipeline code. Index `i` maps to row `i // 32`, column `i % 32`, with the upper half going to
+  columns 32–63. Boards lie in hardware order 4·3·2·1 along a 64 × 256 grid at 2 mm.
+  * `import_tactilearena.py` had called the orientation unknown ("as recorded"). Its docstrings and
+    metadata now give this mapping.
+* Contacts are pressed taxels connected in space and in time (5 ms bins, bridging 20 ms gaps).
+* Registration is fitted from the data. The whole-animal centre of pressure is matched to the trunk
+  markers' centre, both smoothed over about a stride, with a robust similarity fit. The COP may sit
+  a constant distance ahead of the trunk.
+  * It is not mirrored by default (TactileArena's rig); `--mirror auto` tests both.
+  * Real sessions fit to 4–16 px at about 1 px/mm and 177–178°. `--mirror auto` picks
+    "not mirrored" on all five.
+  * TactileArena's per-recording homographies (`--homography`, `--homography-dir`; `.mat`
+    `src_pts`/`dst_pts` in the 180°-turned video) put `x`, `y` and the paw markers exactly on the
+    floor. The fit itself sits in the back markers' plane, which is what the labels compare against.
+* Labels:
+  * While walking (COP above 80 mm/s): fore or hind by position against the walking path, ahead
+    of or behind the COP.
+  * Standing: along the hips → shoulder axis.
+  * Left and right are solved for the whole session per limb pair, as exact max-product on a
+    tree. Paws of a pair on the floor together are opposite, and walking contacts alternate.
+  * `off` means out of a paw's reach; `tail` covers the midline behind the hips or on the tail
+    markers. Short fragments take the paw of the contact beside them.
+* Outputs:
+  * `<stem>.camK.paws.parquet`: contacts.
+  * `<stem>.camK-triplet.paws.fdlc.parquet`: `paw_LF`… as FreeDLC markers per video frame.
+  * `<stem>.camK.paws-qc.png`.
+  * Batch over a folder with `--tactile-root`/`--video-root`, `--workers`, `paws_summary.csv`, and
+    a "walking order" check (LH → LF → RH → RF share).
+* On the five sessions here, walking bouts read as clean lateral-sequence walks. There is no
+  ground truth yet; TactileArena's blind labels (`annotations.zip`) would give one.
+* `tests/smoke_122ma_tactile_paws.py`: 13 checks on a synthetic rat (walk, stand, walk back; board
+  packets; markers through a known camera). They cover the mapping, the registration, every
+  footfall and its onset, labels (100% walking and standing), noise marked `off`, the paw markers
+  on their footprints, `--mirror auto`, the `.mat` homography, and batch mode.
+
 ## Session 2026-07-17 — marker names are case-sensitive; the model's layout wins
 
 **122lz — `scripts/import_tactilearena.py`: TactileArena runway recordings filed under the lab's naming.**

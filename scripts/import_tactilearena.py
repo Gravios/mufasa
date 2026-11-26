@@ -9,7 +9,7 @@ Each recording comes as a zip (``3-23-2026_rat2.zip``) holding
 This script
 
 1. unzips it to a staging folder beside the destination;
-2. converts the ``.mat`` (MATLAB v5: per board, per frame, the M strongest pixels) to one parquet
+2. converts the ``.mat`` (MATLAB v5: per board, per frame, the M taxels it measured) to one parquet
    table, ``…tactile-grid.parquet``;
 3. moves the video, renamed;
 4. writes them to
@@ -32,7 +32,8 @@ board_id       uint16             the board's hardware id the frame came from (`
 frame          uint32             the frame's number on its board, from 0
 t              float64            seconds on the recording's shared clock (``BoardN_timestamps``)
 pixel          list<uint16>       the pixels reported with a value above 0, by their index on the
-                                  board's 64 × 64 grid (0–4095), as recorded
+                                  board's 64 × 64 grid (0–4095; TactileArena's layout, see
+                                  :func:`read_tactile_grid`)
 value          list<uint16>       their values (≈ 0–3,950; a few 65,280 glitches are kept as they are)
 =============  =================  ==============================================================
 
@@ -206,7 +207,8 @@ def convert_mat(mat_path: Path, out: Path, meta_extra: dict) -> dict:
             "actual_fps": _scalar(d, f"camera{c}_actual_fps"),
             "filename": str(np.asarray(fn).ravel()[0]) if fn is not None and np.size(fn) else None,
         }
-    meta = {"format": "tactile-grid", "version": 1, "grid": [GRID, GRID], "pixel_index": "0-4095 on the 64 x 64 grid, as recorded",
+    meta = {"format": "tactile-grid", "version": 1, "grid": [GRID, GRID],
+            "pixel_index": "0-4095: row i//32, col i%32 (i<2048); row (i-2048)//32, col (i-2048)%32+32",
             "M": _scalar(d, "M", int), "threshold": _scalar(d, "threshold", int), "digipot": _scalar(d, "digipot", int),
             "duration": _scalar(d, "duration"), "shared_start_time": _scalar(d, "shared_start_time"),
             "boards": boards, "frames": {str(k): v for k, v in counts.items()},
@@ -222,9 +224,10 @@ def read_tactile_grid(path, boards=None, frames=None) -> tuple:
     """(table, meta): the tactile table as pandas (one row per board-frame, ``pixel``/``value`` as
     arrays) and its metadata. ``boards``: only these; ``frames``: a slice of each board's frames.
 
-    A row as a 64 × 64 image: ``img = np.zeros(4096); img[row.pixel] = row.value; img.reshape(64, 64)``
-    (whether the index runs along rows or columns is the board's own convention; TactileArena's
-    code and homographies fix it).
+    The pixel index is TactileArena's: index ``i`` is row ``i // 32``, column ``i % 32`` for
+    ``i < 2048``, and row ``(i - 2048) // 32``, column ``(i - 2048) % 32 + 32`` otherwise; the boards
+    lie by hardware id (``board_id``) 4, 3, 2, 1 along the 64 × 256 runway, at 2 mm pitch
+    (``scripts/tactile_paws.py`` builds the runway this way).
     """
     import pyarrow.parquet as pq
     filters = [("board", "in", list(boards))] if boards else None
