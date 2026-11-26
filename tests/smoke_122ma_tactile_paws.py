@@ -202,6 +202,30 @@ def main() -> int:
     check("taxel index → (row, column) is TactileArena's (i//32, i%32; the upper half → columns 32–63)",
           r.tolist() == [0, 0, 1, 63, 0, 1, 63] and c.tolist() == [0, 31, 0, 31, 32, 32, 63])
 
+    # the tracker on its own: three strides of a walk where one footfall's evidence points the wrong
+    # way, and two hind paws planted together at standing
+    t_on, pos, truth_k, ax, lat = [], [], [], [], []
+    place = {0: (-25, 18), 1: (45, 18), 2: (-25, -18), 3: (45, -18)}         # CYCLE: LH LF RH RF
+    for stride in range(3):
+        for k in range(4):
+            t = 0.5 * stride + 0.125 * k
+            f, l = place[k]
+            t_on.append(t), truth_k.append(k), pos.append((150 * t + f, 64 + l))
+            ax.append(0.3 if k in (0, 2) else 0.95), lat.append(0.15 if k in (0, 1) else -0.15)
+    t_on = np.array(t_on)
+    t_off = t_on + 0.3
+    fore_l = np.where(np.isin(truth_k, (1, 3)), 2.0, -2.0)
+    left_l = np.where(np.isin(truth_k, (0, 1)), 2.0, -2.0)
+    left_l[6] = 2.5                                   # an RH whose side evidence says left
+    lab, _ = TP.track_paws(t_on, t_off, np.array(pos, float), fore_l, left_l, left_l, np.array(ax), np.array(lat),
+                           np.ones(12, bool))
+    lab2, _ = TP.track_paws(np.array([0.0, 0.1]), np.array([2.0, 2.0]), np.array([[100.0, 50], [100.0, 80]]),
+                            np.array([-2.0, -2.0]), np.array([1.0, 1.0]), np.array([1.0, 1.0]),
+                            np.array([0.3, 0.3]), np.array([0.1, -0.1]), np.zeros(2, bool))
+    check(f"the tracker: a walk's footfalls right despite one misleading cue ({(lab == truth_k).sum()}/12), "
+          f"and two hind paws planted together aren't the same paw ({[TP.CYCLE[k] for k in lab2]})",
+          (lab == np.array(truth_k)).all() and set(lab2) == {0, 2})
+
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         stem = "thakorN-wl-rat9-20260301-120000"

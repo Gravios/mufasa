@@ -8,6 +8,33 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ## Session 2026-11-26 — paw placements from the TactileArena plates
 
+**122mc — `tactile_paws.py`: the four paws tracked through the session, using the body's girdles and movement; 93.6 % right on the blind labels.**
+* User: "Can we use the biomechanical model and the movement dynamics to better label the
+  paws?", then "Do it".
+* Girdles: a hind paw hangs from its hip, a fore paw from its shoulder.
+  * A hind footfall nearer the left hip marker is evidence for left. On its own this cue is right
+    98.7 % of the time on the blind labels; the labelling before got the hind side right 89.7 %.
+  * Fore footfalls use the head's left/right markers (90.5 %).
+  * Distances are scaled by body length (`girdle_sd` 0.08).
+* `track_paws()` runs a beam search (64) over whole labellings of all footfalls, walking and
+  standing, in onset order. Each paw carries a state, and each labelling is scored by:
+  * the footfall's own evidence (fore/hind; left/right for its girdle);
+  * a paw still on the floor can't land elsewhere, except as the same footprint split (12 mm);
+  * a paw that just lifted needs 40 ms to swing;
+  * a paw lands in about the same place against the body from step to step (axial 0.12, lateral
+    0.08 body lengths, within 2 s; twice as loose across a walk ↔ stand change);
+  * walking footfalls follow LH → LF → RH → RF, or diagonal pairs.
+* It replaces the per-pair tree and the per-bout walking sequence; `--no-track` brings them back.
+* Results on the five sessions with plates here: 132/141 right (93.6 %), up from 124/141.
+  * Per session: 8/8, 36/39, 14/14, 42/44 and 32/36.
+  * The parameters were set from what's plausible for a rat's gait, not tuned on the labels.
+  * Halving or doubling the spreads, recall or footprint distance gives 89.4–92.9 %; the beam
+    (16, 64, 256) makes no difference. Every variant stays above the untracked 88 %, though the
+    defaults happen to score best.
+* `tests/smoke_122ma_tactile_paws.py`: 15 checks, adding the tracker on its own. A walk with one
+  footfall's cue pointing the wrong way comes out right, and two hind paws planted together come
+  out as different paws.
+
 **122mb — `tactile_paws.py`: checked against TactileArena's blind labels; 88 % right.**
 * The user sent `annotations.zip` (homographies, blind manual labels, corrected contacts).
 * Taxel layout confirmed: the blind labels' footprint centroids match our contacts to 0.2–0.3
