@@ -6,6 +6,25 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ---
 
+## Session 2026-12-11 — loose ends
+
+**122me — `mufasa create`.**
+* User: "take care of the loose ends"; a terminal way to make a project was one of them.
+* `mufasa create NAME [--in DIR]` makes the folder, its `sources/`, `derived/`, `models/`, `logs/`
+  and `project.toml`, as **File › New project…** does, without Qt. Body parts from one of:
+  * `--rig FILE.toml`: a rig file such as FreeDLC's `skeletons/RodentH5B7T3.toml` (or a
+    project.toml). Its `[skeleton]`, `[[pose.segments]]` and `[pose.kinematics]` are copied, so
+    `layout_from_config` takes the rig's segments rather than a breadth-first tree. Edges,
+    segment markers, parents and the root are checked against the body parts; a mismatch is
+    refused before anything is written.
+  * `--from-pose FILE` (FreeDLC/DLC parquet, .h5, .csv; with the file's skeleton if any),
+    `--body-parts A B …` (spaces or commas), `--preset NAME|ROW` (`--preset list`).
+* `--animals`, `--behaviours`, `--file-type` (default parquet), `--dry-run`. An existing project
+  is never overwritten (exit 2).
+* `create` is in both `commands.COMMANDS` and `workbench_launcher.COMMANDS`; docs/cli.md has a
+  section, chapters 02 and 13 of the guide mention it.
+* Test: `tests/smoke_122me_cli_create.py` (23 checks).
+
 ## Session 2026-11-26 — paw placements from the TactileArena plates
 
 **122md — `tactile_paws.py`: grams and the body-weight check.**

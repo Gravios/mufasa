@@ -20,6 +20,11 @@ the new-project form:
 
 *Create project* writes the folder and `project.toml` and opens it.
 
+From a terminal, `mufasa create NAME --in DIR` does the same without the workbench. With
+`--rig FILE.toml` (FreeDLC's `skeletons/RodentH5B7T3.toml`, say) it also takes the rig's segments
+and kinematic root, which the form cannot; `--from-pose`, `--body-parts` and `--preset` match the
+form's other choices. [`../cli.md`](../cli.md#mufasa-create) has the options.
+
 ## Open a project
 
 * **File › Open project…** and pick its `project.toml`.

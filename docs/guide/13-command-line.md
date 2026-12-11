@@ -12,6 +12,7 @@ mufasa help [command]        the commands; a command's options
 mufasa list <what>           models, videos, pose, 3d, runs, calibrations, steps, tools, projects
 mufasa info FILE…            what a file holds
 mufasa project [PATH]        a project's summary
+mufasa create NAME …         a new project (--rig, --from-pose, --body-parts or --preset)
 mufasa run <step> …          the 3-D pipeline
 mufasa doctor                check the environment
 mufasa version               mufasa's version
@@ -30,6 +31,7 @@ mufasa list 3d                         # 3-D files, each with its video
 mufasa list runs --stage pose3d        # one stage's runs
 mufasa info derived/pose3d/<run>/K7_camDLC_3d.parquet
 mufasa doctor                          # GPU, FFmpeg, packages
+mufasa create radstim --in /data --rig RodentH5B7T3.toml   # a new project with FreeDLC's rig
 ```
 
 ### `mufasa doctor`

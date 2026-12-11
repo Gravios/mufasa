@@ -9,6 +9,7 @@ mufasa help [command]        the commands; a command's options
 mufasa list <what>           models, videos, pose, 3d, runs, calibrations, steps, tools, projects
 mufasa info FILE…            what a file holds
 mufasa project [PATH]        a project's summary
+mufasa create NAME …         a new project, from a rig file, a pose file, names or a preset
 mufasa run <step> …          the 3-D pipeline, a step at a time or all of it
 mufasa doctor                check the environment
 mufasa version               mufasa's version
@@ -32,6 +33,7 @@ Contents:
   [calibrations](#mufasa-list-calibrations), [steps, tools, projects](#mufasa-list-steps-tools-projects)
 * [`mufasa info`](#mufasa-info)
 * [`mufasa project`](#mufasa-project)
+* [`mufasa create`](#mufasa-create)
 * [`mufasa run`](#mufasa-run)
 * [`mufasa doctor`](#mufasa-doctor)
 * [Using the output in scripts (`--json`)](#using-the-output-in-scripts---json)
@@ -374,6 +376,34 @@ runs            1 pose3d, 1 smoothed
 The model count covers the project's own models; the built-in ones and your global library are in
 `mufasa list models`. `--json` gives the same as JSON.
 
+## `mufasa create`
+
+`mufasa create NAME` makes a new project, as **File › New project…** does: the folder, its
+`sources/`, `derived/`, `models/` and `logs/`, and `project.toml`. The body parts come from one of:
+
+| option | body parts from |
+|---|---|
+| `--rig FILE.toml` | a rig file, such as FreeDLC's `deeplabcut/workspace/skeletons/RodentH5B7T3.toml`. Its `[skeleton]`, `[[pose.segments]]` and `[pose.kinematics]` are copied too, so the Kalman smoother gets the rig's segments rather than a tree guessed from the edges. Names that are not among the body parts are refused. A `project.toml` works as a rig file as well. |
+| `--from-pose FILE` | a pose file (FreeDLC/DeepLabCut `.parquet`, `.h5` or `.csv`): its body parts, and its skeleton if it carries one |
+| `--body-parts A B …` | the names given (spaces or commas) |
+| `--preset NAME\|ROW` | a preset of the New project form; `--preset list` lists them |
+
+The other options: `--in DIR` (the folder to make it in; default here), `--animals N` (default the
+preset's, else 1), `--behaviours A B …`, `--file-type parquet|csv|h5` (default `parquet`) and
+`--dry-run` (show it, write nothing). An existing project is never overwritten.
+
+```text
+$ mufasa create radstim --in /data --rig ~/FreeDLC/deeplabcut/workspace/skeletons/RodentH5B7T3.toml --behaviours rear groom
+project        /data/radstim/project.toml
+body parts     15 from rig RodentH5B7T3 (…/RodentH5B7T3.toml): head_nose, head_mid, head_left, …
+animals        1
+behaviours     rear, groom
+import format  parquet
+skeleton       24 edges
+segments       7, root back
+created; `mufasa project /data/radstim` for its summary
+```
+
 ## `mufasa run`
 
 `mufasa run` runs the 3-D pipeline from the terminal. Each step is a `mufasa-pose3d` command under
@@ -600,7 +630,7 @@ mufasa project /data/K7_project
 | 0 | done |
 | 1 | `info`: a file was missing; `doctor`: a required package is missing or broken |
 | other non-zero | `run`: the failing step's own code |
-| 2 | no project found, an unknown command, or wrong options |
+| 2 | no project found, an unknown command, or wrong options; `create`: the project exists or its body parts don't check out |
 
 ## Troubleshooting
 

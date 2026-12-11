@@ -668,6 +668,173 @@ def cmd_project(argv: list[str]) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# mufasa create
+# --------------------------------------------------------------------------- #
+def _presets() -> list[tuple[str, int, str]]:
+    """The body-part presets of the project dialog: (name, animals, config code), by row."""
+    import csv
+
+    import mufasa
+    from mufasa.utils.enums import Paths
+    from mufasa.utils.lookups import get_bp_config_codes
+    here = Path(mufasa.__file__).parent
+    with open(here / Paths.PROJECT_POSE_CONFIG_NAMES.value, encoding="utf8") as f:
+        names = [r[0] for r in csv.reader(f) if r]
+    with open(here / Paths.SIMBA_NO_ANIMALS_PATH.value, encoding="utf8") as f:
+        counts = [int(r[0]) for r in csv.reader(f) if r]
+    codes = get_bp_config_codes()
+    return [(n, counts[i] if i < len(counts) else 1, codes.get(n, "user_defined")) for i, n in enumerate(names)]
+
+
+def read_rig(path: Path) -> dict:
+    """A rig file (FreeDLC's ``skeletons/*.toml``, or a project.toml): its body parts, ``[skeleton]``,
+    ``[[pose.segments]]`` and ``[pose.kinematics]``, checked against each other."""
+    import tomllib
+    with open(path, "rb") as f:
+        d = tomllib.load(f)
+    sk = d.get("skeleton") or {}
+    bps = [str(b) for b in (d.get("body_parts") or sk.get("nodes") or [])]
+    if not bps:
+        raise ValueError(f"{path}: no body_parts (or [skeleton] nodes)")
+    if len(set(bps)) != len(bps):
+        raise ValueError(f"{path}: body parts named twice: {sorted({b for b in bps if bps.count(b) > 1})}")
+    known, bad = set(bps), []
+    edges = [tuple(map(str, e)) for e in sk.get("edges", [])]
+    bad += [f"edge {a}-{b}" for a, b in edges if a not in known or b not in known]
+    pose = d.get("pose") or {}
+    segs = list(pose.get("segments") or [])
+    names = {s.get("name") for s in segs}
+    for s in segs:
+        bad += [f"segment {s.get('name')}: marker {m}" for m in s.get("markers", []) if m not in known]
+        if s.get("parent") and s["parent"] not in names:
+            bad.append(f"segment {s.get('name')}: parent {s['parent']}")
+    root = (pose.get("kinematics") or {}).get("root")
+    if root and segs and root not in names:
+        bad.append(f"kinematics root {root}")
+    if bad:
+        raise ValueError(f"{path}: names not among the body parts or segments: " + "; ".join(bad))
+    return {"name": d.get("name") or path.stem, "body_parts": bps, "edges": edges,
+            "segments": segs, "kinematics": pose.get("kinematics") or {}}
+
+
+def cmd_create(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(
+        prog="mufasa create",
+        description="Create a project (project.toml and its folders), as the workbench's New project "
+                    "dialog does. The body parts come from one of --rig, --from-pose, --body-parts "
+                    "or --preset.")
+    ap.add_argument("name", help="the project's folder name (no spaces)")
+    ap.add_argument("--in", dest="parent", default=".", help="the folder to create it in (default: here)")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--rig", type=Path, metavar="FILE.toml",
+                     help="a rig file, e.g. FreeDLC's skeletons/RodentH5B7T3.toml: body parts, skeleton, "
+                          "segments and kinematic root")
+    src.add_argument("--from-pose", type=Path, metavar="FILE",
+                     help="a pose file (FreeDLC/DeepLabCut .parquet, .h5 or .csv): its body parts and skeleton")
+    src.add_argument("--body-parts", nargs="+", metavar="BP", help="the body parts by name")
+    src.add_argument("--preset", metavar="NAME|ROW",
+                     help="a preset of the New project dialog, by name or row (`--preset list` lists them)")
+    ap.add_argument("--animals", type=int, help="animal count (default: the preset's, else 1)")
+    ap.add_argument("--behaviours", "--behaviors", nargs="*", default=[], metavar="NAME",
+                    help="classifier targets (can be added later)")
+    ap.add_argument("--file-type", choices=("parquet", "csv", "h5"), default="parquet",
+                    help="the pose import format (default: parquet)")
+    ap.add_argument("--dry-run", action="store_true", help="show what would be created, write nothing")
+    args = ap.parse_args(argv)
+
+    if args.preset == "list":
+        rows = [[str(i), n, str(a), c] for i, (n, a, c) in enumerate(_presets())]
+        print(_table(rows, ["row", "preset", "animals", "code"]))
+        return 0
+    code, row, bps, edges, rig, origin = "user_defined", 0, None, [], None, ""
+    try:
+        if args.rig:
+            rig = read_rig(args.rig)
+            bps, edges, origin = rig["body_parts"], rig["edges"], f"rig {rig['name']} ({args.rig})"
+        elif args.from_pose:
+            from mufasa.pose_importers.dlc_autodetect import extract_bodyparts
+            bps = list(extract_bodyparts(str(args.from_pose)))
+            try:
+                from mufasa.pose_importers.pose_parquet import skeleton_edges_for
+                edges = [tuple(e) for e in (skeleton_edges_for(str(args.from_pose), bps) or [])]
+            except Exception:
+                edges = []
+            origin = f"pose file {args.from_pose}"
+        elif args.body_parts:
+            bps = [b for part in args.body_parts for b in part.split(",") if b]
+            if len(set(bps)) != len(bps):
+                raise ValueError(f"body parts named twice: {sorted({b for b in bps if bps.count(b) > 1})}")
+            origin = "--body-parts"
+        else:
+            presets = _presets()
+            names = [p[0] for p in presets]
+            if args.preset.isdigit() and int(args.preset) < len(presets):
+                row = int(args.preset)
+            elif args.preset in names:
+                row = names.index(args.preset)
+            else:
+                raise ValueError(f"no preset {args.preset!r}; `mufasa create x --preset list` lists them")
+            code = presets[row][2]
+            if args.animals is None:
+                args.animals = presets[row][1]
+            from mufasa.utils.config_creator import _read_preset_body_parts
+            bps = _read_preset_body_parts(row)
+            origin = f"preset {presets[row][0]}"
+    except (OSError, ValueError, KeyError) as e:
+        print(f"mufasa create: {e}", file=sys.stderr)
+        return 2
+    animals = args.animals or 1
+    if not bps:
+        print(f"mufasa create: no body parts found in {origin}", file=sys.stderr)
+        return 2
+    target = (Path(args.parent).expanduser() / args.name).resolve()
+    from mufasa.project_layout import PROJECT_CONFIG_FILENAME
+    if (target / PROJECT_CONFIG_FILENAME).exists():
+        print(f"mufasa create: {target} already holds a project", file=sys.stderr)
+        return 2
+    shown = bps
+    lines = [("project", str(target / PROJECT_CONFIG_FILENAME)), ("body parts", f"{len(shown)} from {origin}: "
+             + ", ".join(shown[:12]) + ("…" if len(shown) > 12 else "")),
+             ("animals", str(animals)), ("behaviours", ", ".join(args.behaviours) or "(none)"),
+             ("import format", args.file_type)]
+    if edges:
+        lines.append(("skeleton", f"{len(edges)} edges"))
+    if rig and rig["segments"]:
+        lines.append(("segments", f"{len(rig['segments'])}, root {rig['kinematics'].get('root', rig['segments'][0]['name'])}"))
+    if args.dry_run:
+        lines.insert(0, ("dry run", "nothing written"))
+    w = max(len(k) for k, _ in lines)
+    print("\n".join(f"{k:<{w}}  {v}" for k, v in lines))
+    if args.dry_run:
+        return 0
+    from mufasa.utils.config_creator import ProjectConfigCreator
+    try:
+        c = ProjectConfigCreator(project_path=str(target.parent), project_name=args.name,
+                                 target_list=list(args.behaviours), pose_estimation_bp_cnt=code,
+                                 body_part_config_idx=row, animal_cnt=animals, file_type=args.file_type,
+                                 body_parts=None if args.preset else bps)
+    except (ValueError, FileExistsError, OSError) as e:
+        print(f"mufasa create: {e}", file=sys.stderr)
+        return 2
+    if edges or (rig and (rig["segments"] or rig["kinematics"])):
+        from mufasa.project_layout import read_project_toml, write_project_toml
+        cfg = Path(c.config_path)
+        data = read_project_toml(cfg)
+        if edges:
+            data["skeleton"] = {"nodes": list(bps), "edges": [[a, b] for a, b in edges]}
+        if rig and (rig["segments"] or rig["kinematics"]):
+            pose = dict(data.get("pose") or {})
+            if rig["kinematics"]:
+                pose["kinematics"] = dict(rig["kinematics"])
+            if rig["segments"]:
+                pose["segments"] = [dict(s) for s in rig["segments"]]
+            data["pose"] = pose
+        write_project_toml(cfg, data)
+    print(f"created; `mufasa project {target}` for its summary")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
 # mufasa doctor / version
 # --------------------------------------------------------------------------- #
 def version() -> str:
@@ -818,6 +985,7 @@ COMMANDS = {
     "list": (cmd_list, "list models, videos, pose, 3d, runs, calibrations, steps, tools, projects"),
     "info": (cmd_info, "what a file holds (video, pose, 3-D, gait, model, camera, animal, project)"),
     "project": (cmd_project, "a project's summary: animals, body parts, behaviours, what it holds"),
+    "create": (cmd_create, "a new project: body parts from a rig file, a pose file, names or a preset"),
     "run": (_run, "the 3-D pipeline: `mufasa run <step>` or `mufasa run all` (`mufasa list steps`)"),
     "doctor": (cmd_doctor, "check the environment: Python, packages, GPUs, FFmpeg, the display"),
     "version": (cmd_version, "mufasa's version"),
