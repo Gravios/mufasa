@@ -13,7 +13,7 @@ mufasa create NAME …         a new project, from a rig file, a pose file, name
 mufasa run <step> …          the 3-D pipeline, a step at a time or all of it
 mufasa doctor                check the environment
 mufasa version [--json]      mufasa's version
-mufasa completion bash|zsh|install   tab completion
+mufasa completion bash|zsh|powershell|install   tab completion
 ```
 
 * `mufasa --help` is the same as `mufasa help`, and `mufasa --version` the same as `mufasa version`.
@@ -529,7 +529,7 @@ $ mufasa doctor
 ```text
 mufasa completion install            # for your shell ($SHELL); --shell bash|zsh to choose
 mufasa completion install --dry-run  # what it would write and add, changing nothing
-mufasa completion bash > FILE        # or zsh: the script itself
+mufasa completion bash > FILE        # or zsh, powershell: the script itself
 ```
 
 It completes the commands, their options, `mufasa list`'s subjects, the steps of `mufasa run` with
@@ -539,6 +539,8 @@ folders where an option takes one.
 * bash: the script goes to `~/.local/share/bash-completion/completions/mufasa`, which
   bash-completion loads by itself; without bash-completion a line in `~/.bashrc` sources it.
 * zsh: `~/.zfunc/_mufasa`, and `fpath=(~/.zfunc $fpath)` in `~/.zshrc` before `compinit`.
+* PowerShell (pwsh): `~/.local/share/powershell/completions/mufasa.ps1`, and a line loading it in the
+  profile pwsh names. Its script runs the lookup in the Python that wrote it.
 * A startup file is copied to `FILE.mufasa-backup` before its first change.
 * After an update run `mufasa completion install` again; `mufasa doctor` says when the installed
   script is from another version.

@@ -7,6 +7,8 @@ repository, github.com/Gravios/cli-lexicon.
   same check with `completion` taken out of the table finds the missing verb (the control);
 * `mufasa completion bash|zsh`: scripts the shells parse, stamped with mufasa's version; in bash
   `mufasa run all --f<TAB>` offers --from/--force/--fps/--frames and `mufasa run <TAB>` the steps;
+* macOS: the bash script has nothing bash 3.2 lacks; `mufasa completion powershell`, and its lookup
+  (cli-lexicon's, in Python) completes as bash does;
 * `mufasa completion install --dry-run` writes nothing; `install --shell bash` writes the script in the
   private home and `doctor` reports it;
 * `mufasa version --json`; `mufasa help completion`; no Qt imported.
@@ -54,7 +56,7 @@ def lexicon_check(table: str, declare: Path) -> tuple[int, str]:
 
 
 try:
-    import cli_lexicon  # noqa: F401
+    from cli_lexicon import completion as engine
 except ImportError:
     print("smoke_122mf_cli_lexicon: cli-lexicon is not installed (pip install "
           "git+https://github.com/Gravios/cli-lexicon.git)")
@@ -92,6 +94,14 @@ if shutil.which("zsh"):
     zs = tmp / "_mufasa"
     zs.write_text(zsh_text, encoding="utf-8")
     check("completion zsh: zsh parses it", subprocess.run(["zsh", "-n", str(zs)]).returncode == 0)
+check("macOS: nothing bash 3.2 lacks", engine.bash32_problems(bash_text) == [])
+rc, ps_text, _ = mufasa("completion", "powershell")
+check("completion powershell: a script", rc == 0 and ps_text.startswith("# powershell completion for mufasa")
+      and "-CommandName @('mufasa', 'mufasa.exe')" in ps_text)
+data = json.loads(ps_text.split("@'\n", 1)[1].split("\n'@", 1)[0])
+check("powershell lookup: run all --f",
+      {x[0] for x in engine.complete(data, ["mufasa", "run", "all", "--f"], 3)} == {"--from", "--force", "--fps", "--frames"})
+check("powershell lookup: list's subjects", "models" in [x[0] for x in engine.complete(data, ["mufasa", "list", ""], 2)])
 rc, out, _ = mufasa("completion", "fish")
 check("completion fish: refused (exit 2)", rc == 2)
 

@@ -953,11 +953,11 @@ def cmd_version(argv: list[str]) -> int:
 # --------------------------------------------------------------------------- #
 def cmd_completion(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(
-        prog="mufasa completion", description="Tab completion for bash or zsh.",
-        epilog="mufasa completion bash > FILE (or zsh): the script; mufasa completion install: set it up for "
-               "your shell ($SHELL, or --shell).")
-    ap.add_argument("what", choices=["bash", "zsh", "install"], help="a script for a shell, or install")
-    ap.add_argument("--shell", choices=["bash", "zsh"], help="install: for this shell (default: $SHELL)")
+        prog="mufasa completion", description="Tab completion for bash, zsh or PowerShell (pwsh).",
+        epilog="mufasa completion bash > FILE (or zsh, powershell): the script; mufasa completion install: set it "
+               "up for your shell ($SHELL, or --shell).")
+    ap.add_argument("what", choices=["bash", "zsh", "powershell", "install"], help="a script for a shell, or install")
+    ap.add_argument("--shell", choices=["bash", "zsh", "powershell"], help="install: for this shell (default: $SHELL)")
     ap.add_argument("-n", "--dry-run", action="store_true", help="install: say what would change, change nothing")
     args = ap.parse_args(argv)
     from mufasa.cli import completion
@@ -1033,7 +1033,7 @@ COMMANDS = {
     "run": (_run, "the 3-D pipeline: `mufasa run <step>` or `mufasa run all` (`mufasa list steps`)"),
     "doctor": (cmd_doctor, "check the environment: Python, packages, GPUs, FFmpeg, the display"),
     "version": (cmd_version, "mufasa's version (--json)"),
-    "completion": (cmd_completion, "tab completion: `mufasa completion bash|zsh` (the script) or `install`"),
+    "completion": (cmd_completion, "tab completion: `mufasa completion bash|zsh|powershell` (the script) or `install`"),
 }
 
 

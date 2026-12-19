@@ -1,9 +1,10 @@
-"""Tab completion for `mufasa` (bash and zsh), on the shared engine of cli-lexicon.
+"""Tab completion for `mufasa` (bash, zsh; PowerShell's pwsh too), on the shared engine of cli-lexicon.
 
 The commands come from their own parsers: each command in `commands.COMMANDS` is run with no arguments
 and argparse's parse_args intercepted (so it builds its parser and stops), `mufasa run all` from
 `run._all_parser()`, and the other steps of `mufasa run` from the parser of mufasa-pose3d.  Values
-complete as files or folders by what the option names; nothing else needs mufasa's own shell code.
+complete as files or folders by what the option names; nothing else needs mufasa's own shell code (and
+PowerShell's script needs no `values` function).  The bash script runs on macOS's bash 3.2 too.
 """
 from __future__ import annotations
 
@@ -119,7 +120,7 @@ def completion_script(shell):
 
 
 def install(shell=None, *, home=None, environ=None, platform=None, dry_run=False):
-    return engine.install("mufasa", completion_script(shell or engine.detect_shell(environ) or "bash"),
+    return engine.install("mufasa", completion_script(shell or engine.detect_shell(environ, platform) or "bash"),
                           ("mufasa",), shell, home=home, environ=environ, platform=platform, dry_run=dry_run)
 
 

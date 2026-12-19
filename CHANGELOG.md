@@ -8,6 +8,12 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ## Session 2026-12-19 — one command-line lexicon
 
+**122mg — `mufasa completion powershell` (cli-lexicon 0.3.0).**
+* User: a tab completion generator for Windows and macOS. mufasa runs on Linux, so this is pwsh's
+  completion there; the bash script is checked for macOS's bash 3.2 (`bash32_problems`).
+* `mufasa completion powershell`, `install --shell powershell`; smoke_122mf checks the script and
+  its lookup. Needs cli-lexicon 0.3.0.
+
 **122mf — mufasa keeps the shared command-line lexicon (cli-lexicon 1).**
 * User: "standardize the commands across the projects" (fk, fdlc, ndm and mufasa), with the
   lexicon in its own repository: github.com/Gravios/cli-lexicon (LEXICON.md, a checker, and the
