@@ -9,9 +9,10 @@ repository, github.com/Gravios/cli-lexicon.
   `mufasa run all --f<TAB>` offers --from/--force/--fps/--frames and `mufasa run <TAB>` the steps;
 * macOS: the bash script has nothing bash 3.2 lacks; `mufasa completion powershell`, and its lookup
   (cli-lexicon's, in Python) completes as bash does;
-* `mufasa completion install --dry-run` writes nothing; `install --shell bash` writes the script in the
+* `mufasa install completion --dry-run` writes nothing (and the old form, `mufasa completion install`, still
+  does, with a note); `install completion --shell bash` writes the script in the
   private home and `doctor` reports it;
-* `mufasa version --json`; `mufasa help completion`; no Qt imported.
+* `mufasa version --json`; `mufasa help install`; no Qt imported.
 """
 from __future__ import annotations
 
@@ -87,7 +88,7 @@ r = subprocess.run(["bash", "-c", probe], capture_output=True, text=True, timeou
 lines = r.stdout.splitlines() + ["", "", ""]
 check("bash: run all --f", set(lines[0].split()) == {"--from", "--force", "--fps", "--frames"})
 check("bash: run's steps", {"all", "calibrate", "heights", "dynamics"} <= set(lines[1].split()))
-check("bash: the commands", {"completion", "version", "doctor", "run"} <= set(lines[2].split()))
+check("bash: the commands", {"completion", "install", "version", "doctor", "run"} <= set(lines[2].split()))
 rc, zsh_text, _ = mufasa("completion", "zsh")
 check("completion zsh: a script", rc == 0 and zsh_text.startswith("#compdef"))
 if shutil.which("zsh"):
@@ -106,11 +107,17 @@ rc, out, _ = mufasa("completion", "fish")
 check("completion fish: refused (exit 2)", rc == 2)
 
 # installing
-rc, out, _ = mufasa("completion", "install", "--dry-run")
+rc, out, err = mufasa("install", "completion", "--dry-run")
 target = home / ".local" / "share" / "bash-completion" / "completions" / "mufasa"
-check("install --dry-run: says, writes nothing", rc == 0 and "would write" in out and not target.exists())
-rc, out, _ = mufasa("completion", "install", "--shell", "bash")
-check("install: the script in the home", rc == 0 and target.is_file())
+check("install completion --dry-run: says, writes nothing",
+      rc == 0 and "would write" in out and not target.exists() and not err)
+rc, out, err = mufasa("completion", "install", "-n")
+check("completion install (the old form): works, with a note",
+      rc == 0 and "would write" in out and "is now `mufasa install completion`" in err and not target.exists())
+rc, out, _ = mufasa("install", "completion", "--shell", "bash")
+check("install completion: the script in the home", rc == 0 and target.is_file())
+rc, out, _ = mufasa("install", "plugins")
+check("install: anything else refused (exit 2)", rc == 2)
 rc, out, _ = mufasa("doctor", "--json")
 rows = {r["check"]: r["result"] for r in json.loads(out or "[]")} if out.strip().startswith("[") else {}
 check("doctor: the completion", str(target) in rows.get("completion", ""))
@@ -122,8 +129,8 @@ try:
 except ValueError:
     v = {}
 check("version --json", rc == 0 and v.get("tool") == "mufasa" and v.get("version"))
-rc, out, _ = mufasa("help", "completion")
-check("help completion: its options", rc == 0 and "install" in out and "--dry-run" in out)
+rc, out, _ = mufasa("help", "install")
+check("help install: its options", rc == 0 and "completion" in out and "--dry-run" in out and "--shell" in out)
 r = subprocess.run([sys.executable, "-c", "import sys; from mufasa.cli.commands import main; "
                     "main(['completion', 'bash']); "
                     "print(any(m.startswith(('PySide', 'PyQt', 'qtpy')) for m in sys.modules))"],

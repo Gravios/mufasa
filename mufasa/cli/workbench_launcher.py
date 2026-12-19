@@ -133,7 +133,7 @@ def _set_qt_platform_default() -> None:
 
 # 122lv: the commands that open no window (mufasa.cli.commands.COMMANDS; kept here so the launcher
 # imports nothing more until one is asked for)
-COMMANDS = ("help", "list", "info", "project", "create", "run", "doctor", "version", "completion")
+COMMANDS = ("help", "list", "info", "project", "create", "run", "doctor", "version", "completion", "install")
 
 
 def main(argv: list[str] | None = None) -> int:

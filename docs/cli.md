@@ -13,7 +13,8 @@ mufasa create NAME …         a new project, from a rig file, a pose file, name
 mufasa run <step> …          the 3-D pipeline, a step at a time or all of it
 mufasa doctor                check the environment
 mufasa version [--json]      mufasa's version
-mufasa completion bash|zsh|powershell|install   tab completion
+mufasa completion bash|zsh|powershell   the tab-completion script
+mufasa install completion    tab completion where your shell finds it
 ```
 
 * `mufasa --help` is the same as `mufasa help`, and `mufasa --version` the same as `mufasa version`.
@@ -527,8 +528,8 @@ $ mufasa doctor
 ## Tab completion (`mufasa completion`)
 
 ```text
-mufasa completion install            # for your shell ($SHELL); --shell bash|zsh to choose
-mufasa completion install --dry-run  # what it would write and add, changing nothing
+mufasa install completion            # for your shell ($SHELL); --shell bash|zsh|powershell to choose
+mufasa install completion --dry-run  # what it would write and add, changing nothing
 mufasa completion bash > FILE        # or zsh, powershell: the script itself
 ```
 
@@ -542,7 +543,8 @@ folders where an option takes one.
 * PowerShell (pwsh): `~/.local/share/powershell/completions/mufasa.ps1`, and a line loading it in the
   profile pwsh names. Its script runs the lookup in the Python that wrote it.
 * A startup file is copied to `FILE.mufasa-backup` before its first change.
-* After an update run `mufasa completion install` again; `mufasa doctor` says when the installed
+* `mufasa completion install`, the old form, still works (with a note) until the release after next.
+* After an update run `mufasa install completion` again; `mufasa doctor` says when the installed
   script is from another version.
 
 It needs the `cli-lexicon` package (a dependency of mufasa).

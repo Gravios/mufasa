@@ -8,6 +8,14 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ## Session 2026-12-19 — one command-line lexicon
 
+**122mh — `mufasa install completion` (was `mufasa completion install`).**
+* User: "Instead of <prgm> completion install, we already have an install cmd, use <prgm> install
+  completion" (fk, fdlc, ndm and mufasa; cli-lexicon 0.4.0).
+* `mufasa install completion [--shell bash|zsh|powershell] [-n]`; `mufasa completion
+  bash|zsh|powershell` prints the script. The old form still works, with a note on stderr, until the
+  release after next. `install` is in both `commands.COMMANDS` and `workbench_launcher.COMMANDS`.
+* smoke_122mf: the new form, the old one with its note, `install` refusing anything else.
+
 **122mg — `mufasa completion powershell` (cli-lexicon 0.3.0).**
 * User: a tab completion generator for Windows and macOS. mufasa runs on Linux, so this is pwsh's
   completion there; the bash script is checked for macOS's bash 3.2 (`bash32_problems`).

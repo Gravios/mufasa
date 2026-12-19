@@ -932,9 +932,9 @@ def _completion_state() -> str:
     except Exception as e:                          # cli-lexicon missing
         return f"unavailable ({e})"
     if not found:
-        return "not installed (mufasa completion install)"
+        return "not installed (mufasa install completion)"
     path, ver = found
-    return f"{path}" + ("" if ver == version() else f" (from {ver}: mufasa completion install)")
+    return f"{path}" + ("" if ver == version() else f" (from {ver}: mufasa install completion)")
 
 
 def cmd_version(argv: list[str]) -> int:
@@ -953,22 +953,42 @@ def cmd_version(argv: list[str]) -> int:
 # --------------------------------------------------------------------------- #
 def cmd_completion(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(
-        prog="mufasa completion", description="Tab completion for bash, zsh or PowerShell (pwsh).",
-        epilog="mufasa completion bash > FILE (or zsh, powershell): the script; mufasa completion install: set it "
-               "up for your shell ($SHELL, or --shell).")
-    ap.add_argument("what", choices=["bash", "zsh", "powershell", "install"], help="a script for a shell, or install")
-    ap.add_argument("--shell", choices=["bash", "zsh", "powershell"], help="install: for this shell (default: $SHELL)")
-    ap.add_argument("-n", "--dry-run", action="store_true", help="install: say what would change, change nothing")
+        prog="mufasa completion", description="Tab completion for bash, zsh or PowerShell (pwsh): the script.",
+        epilog="mufasa completion bash > FILE (or zsh, powershell); `mufasa install completion` sets it up for "
+               "your shell.")
+    ap.add_argument("what", choices=["bash", "zsh", "powershell", "install"],
+                    help="a script for a shell (install: the old form of `mufasa install completion`)")
+    ap.add_argument("--shell", choices=["bash", "zsh", "powershell"], help=argparse.SUPPRESS)
+    ap.add_argument("-n", "--dry-run", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     from mufasa.cli import completion
     if args.what in completion.SHELLS:
         sys.stdout.write(completion.completion_script(args.what))
         return 0
+    print("mufasa: `mufasa completion install` is now `mufasa install completion`", file=sys.stderr)
+    return _install_completion(args.shell, args.dry_run)
+
+
+# --------------------------------------------------------------------------- #
+# mufasa install
+# --------------------------------------------------------------------------- #
+def cmd_install(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="mufasa install", description="Put a part where the system finds it.")
+    ap.add_argument("what", choices=["completion"], help="completion: tab completion for your shell")
+    ap.add_argument("--shell", choices=["bash", "zsh", "powershell"],
+                    help="completion: for this shell (default: $SHELL)")
+    ap.add_argument("-n", "--dry-run", action="store_true", help="say what would change, change nothing")
+    args = ap.parse_args(argv)
+    return _install_completion(args.shell, args.dry_run)
+
+
+def _install_completion(shell, dry_run) -> int:
+    from mufasa.cli import completion
     try:
-        for line in completion.install(args.shell, dry_run=args.dry_run):
+        for line in completion.install(shell, dry_run=dry_run):
             print(line)
     except ValueError as e:
-        print(f"mufasa completion: {e}", file=sys.stderr)
+        print(f"mufasa install completion: {e}", file=sys.stderr)
         return 2
     return 0
 
@@ -1033,7 +1053,8 @@ COMMANDS = {
     "run": (_run, "the 3-D pipeline: `mufasa run <step>` or `mufasa run all` (`mufasa list steps`)"),
     "doctor": (cmd_doctor, "check the environment: Python, packages, GPUs, FFmpeg, the display"),
     "version": (cmd_version, "mufasa's version (--json)"),
-    "completion": (cmd_completion, "tab completion: `mufasa completion bash|zsh|powershell` (the script) or `install`"),
+    "completion": (cmd_completion, "tab completion: `mufasa completion bash|zsh|powershell` prints the script"),
+    "install": (cmd_install, "`mufasa install completion`: tab completion where your shell finds it"),
 }
 
 
