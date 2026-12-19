@@ -6,6 +6,21 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ---
 
+## Session 2026-12-19 — one command-line lexicon
+
+**122mf — mufasa keeps the shared command-line lexicon (cli-lexicon 1).**
+* User: "standardize the commands across the projects" (fk, fdlc, ndm and mufasa), with the
+  lexicon in its own repository: github.com/Gravios/cli-lexicon (LEXICON.md, a checker, and the
+  completion engine the four tools share).
+* `mufasa completion bash|zsh|install` (`--shell`, `-n/--dry-run`): completion built from the
+  commands' own parsers (`mufasa/cli/completion.py`), with `mufasa run`'s steps and their options
+  from mufasa-pose3d's parser. `mufasa doctor` reports where it is installed and its version.
+* `mufasa version --json`; `-p` for `--project` when opening the workbench too.
+* `cli-lexicon.toml` declares mufasa (project, lexicon 1); `tests/smoke_122mf_cli_lexicon.py`
+  runs the checker (and a control without `completion`), the scripts in bash and zsh, install in a
+  private home, `version --json`, no Qt.
+* New dependency: `cli-lexicon @ git+https://github.com/Gravios/cli-lexicon.git`.
+
 ## Session 2026-12-11 — loose ends
 
 **122me — `mufasa create`.**

@@ -158,7 +158,7 @@ def build_workbench(project_config_path: str | None = None
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="mufasa-workbench")
-    p.add_argument("--project", type=str, default=None,
+    p.add_argument("-p", "--project", type=str, default=None,
                    help="auto-load a project.toml on launch")
     p.add_argument("--no-auto-discover", action="store_true",
                    help="disable auto-discovery of project.toml "

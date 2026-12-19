@@ -1,0 +1,9 @@
+# mufasa follows the shared command-line lexicon (github.com/Gravios/cli-lexicon, LEXICON.md);
+# `cli-lexicon check --table mufasa.cli.commands:COMMANDS` checks it (tests/smoke_cli_lexicon.py).
+tool = "mufasa"
+context = "project"
+lexicon = 1
+
+[[supplement]]                       # `mufasa run all` parses these below the step name
+where = "mufasa run"
+options = ["--from=STEP", "--to=STEP", "--dry-run"]

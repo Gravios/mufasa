@@ -12,10 +12,15 @@ mufasa project [PATH]        a project's summary
 mufasa create NAME …         a new project, from a rig file, a pose file, names or a preset
 mufasa run <step> …          the 3-D pipeline, a step at a time or all of it
 mufasa doctor                check the environment
-mufasa version               mufasa's version
+mufasa version [--json]      mufasa's version
+mufasa completion bash|zsh|install   tab completion
 ```
 
 * `mufasa --help` is the same as `mufasa help`, and `mufasa --version` the same as `mufasa version`.
+* `-p` is `--project`, here and in every command that takes a project.
+* The words, options and exit codes are the ones mufasa shares with FreeDLC's `fdlc`, fiber-kit's `fk`
+  and neurosuite-3's `ndm` ([cli-lexicon](https://github.com/Gravios/cli-lexicon); `cli-lexicon.toml`
+  at the top of this repository).
 * A misspelt command is refused, rather than opening the workbench:
 
 ```text
@@ -36,6 +41,7 @@ Contents:
 * [`mufasa create`](#mufasa-create)
 * [`mufasa run`](#mufasa-run)
 * [`mufasa doctor`](#mufasa-doctor)
+* [Tab completion (`mufasa completion`)](#tab-completion-mufasa-completion)
 * [Using the output in scripts (`--json`)](#using-the-output-in-scripts---json)
 * [Recipes](#recipes)
 * [Exit codes](#exit-codes)
@@ -485,6 +491,7 @@ mufasa run all --pose sources/pose/K7_day2DLC.parquet --camera sources/calibrati
 * the GPUs `nvidia-smi` lists;
 * FFmpeg, and whether it can encode on the GPU (NVENC);
 * the display, and the Qt platform the workbench will use;
+* the tab completion: where it is installed, and whether it is from this version;
 * the project `mufasa` would open from here.
 
 ```text
@@ -502,6 +509,7 @@ $ mufasa doctor
   GPUs         GPU 0: NVIDIA RTX PRO 6000 Blackwell (UUID: …)
   ffmpeg       /usr/bin/ffmpeg, NVENC
   display      X11; Qt platform xcb
+  completion   /home/you/.local/share/bash-completion/completions/mufasa
   project      /data/K7_project/project.toml (the current folder's)
 ```
 
@@ -515,6 +523,27 @@ $ mufasa doctor
   solver then runs on the CPU.
 
 `--json` gives the checks as JSON.
+
+## Tab completion (`mufasa completion`)
+
+```text
+mufasa completion install            # for your shell ($SHELL); --shell bash|zsh to choose
+mufasa completion install --dry-run  # what it would write and add, changing nothing
+mufasa completion bash > FILE        # or zsh: the script itself
+```
+
+It completes the commands, their options, `mufasa list`'s subjects, the steps of `mufasa run` with
+each step's options (`mufasa run all --f<TAB>`: `--force --fps --frames --from`), and files and
+folders where an option takes one.
+
+* bash: the script goes to `~/.local/share/bash-completion/completions/mufasa`, which
+  bash-completion loads by itself; without bash-completion a line in `~/.bashrc` sources it.
+* zsh: `~/.zfunc/_mufasa`, and `fpath=(~/.zfunc $fpath)` in `~/.zshrc` before `compinit`.
+* A startup file is copied to `FILE.mufasa-backup` before its first change.
+* After an update run `mufasa completion install` again; `mufasa doctor` says when the installed
+  script is from another version.
+
+It needs the `cli-lexicon` package (a dependency of mufasa).
 
 ## Using the output in scripts (`--json`)
 

@@ -905,6 +905,7 @@ def doctor() -> list[tuple[str, str, bool]]:
     except Exception:
         qpa = "?"
     out.append(("display", f"{disp}; Qt platform {os.environ.get('QT_QPA_PLATFORM') or qpa}", True))
+    out.append(("completion", _completion_state(), True))
     cfg, how = resolve_project(None)
     out.append(("project", f"{cfg} ({how})" if cfg else how, True))
     return out
@@ -924,8 +925,51 @@ def cmd_doctor(argv: list[str]) -> int:
     return 0 if all(ok for _, _, ok in rows) else 1
 
 
+def _completion_state() -> str:
+    try:
+        from mufasa.cli.completion import installed
+        found = installed()
+    except Exception as e:                          # cli-lexicon missing
+        return f"unavailable ({e})"
+    if not found:
+        return "not installed (mufasa completion install)"
+    path, ver = found
+    return f"{path}" + ("" if ver == version() else f" (from {ver}: mufasa completion install)")
+
+
 def cmd_version(argv: list[str]) -> int:
-    print(f"mufasa {version()}")
+    ap = argparse.ArgumentParser(prog="mufasa version", description="mufasa's version.")
+    ap.add_argument("--json", action="store_true", help="as JSON: the version and the Python")
+    args = ap.parse_args(argv)
+    if args.json:
+        print(json.dumps({"tool": "mufasa", "version": version(), "python": platform.python_version()}))
+    else:
+        print(f"mufasa {version()}")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# mufasa completion
+# --------------------------------------------------------------------------- #
+def cmd_completion(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(
+        prog="mufasa completion", description="Tab completion for bash or zsh.",
+        epilog="mufasa completion bash > FILE (or zsh): the script; mufasa completion install: set it up for "
+               "your shell ($SHELL, or --shell).")
+    ap.add_argument("what", choices=["bash", "zsh", "install"], help="a script for a shell, or install")
+    ap.add_argument("--shell", choices=["bash", "zsh"], help="install: for this shell (default: $SHELL)")
+    ap.add_argument("-n", "--dry-run", action="store_true", help="install: say what would change, change nothing")
+    args = ap.parse_args(argv)
+    from mufasa.cli import completion
+    if args.what in completion.SHELLS:
+        sys.stdout.write(completion.completion_script(args.what))
+        return 0
+    try:
+        for line in completion.install(args.shell, dry_run=args.dry_run):
+            print(line)
+    except ValueError as e:
+        print(f"mufasa completion: {e}", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -988,7 +1032,8 @@ COMMANDS = {
     "create": (cmd_create, "a new project: body parts from a rig file, a pose file, names or a preset"),
     "run": (_run, "the 3-D pipeline: `mufasa run <step>` or `mufasa run all` (`mufasa list steps`)"),
     "doctor": (cmd_doctor, "check the environment: Python, packages, GPUs, FFmpeg, the display"),
-    "version": (cmd_version, "mufasa's version"),
+    "version": (cmd_version, "mufasa's version (--json)"),
+    "completion": (cmd_completion, "tab completion: `mufasa completion bash|zsh` (the script) or `install`"),
 }
 
 
