@@ -135,7 +135,7 @@ See [`docs/v1_project_layout.md`](docs/v1_project_layout.md) for the full refere
 ## Installation
 
 ```bash
-git clone https://github.com/Gravios/mufasa.git
+git clone --recurse-submodules https://github.com/Gravios/mufasa.git
 cd mufasa
 python3 -m venv .venv            # Python 3.11 or later
 source .venv/bin/activate
@@ -156,6 +156,33 @@ The `qt` extra installs PySide6, which the workbench needs. Native Cython kernel
 | `all` | All of the above. |
 
 Run `mufasa` to open the workbench.
+
+### cli-lexicon, a submodule
+
+[cli-lexicon](https://github.com/Gravios/cli-lexicon), the command-line vocabulary `mufasa` shares
+with fiber-kit, neurosuite-3, FreeDLC and ns3-sort-bench (its tab-completion engine), is a git
+submodule in `external/cli-lexicon`; pip installs it at the same commit (`pyproject.toml` pins it,
+`tests/smoke_122mi_cli_lexicon_submodule.py` checks the two agree). `pip install -e .` needs no
+submodule. In a clone made without `--recurse-submodules`, or after a pull that moved it:
+
+```bash
+git submodule update --init external/cli-lexicon
+```
+
+To update it to cli-lexicon's newest `main`:
+
+```bash
+git submodule update --remote external/cli-lexicon   # cli-lexicon's newest commit
+cli-lexicon pin                                      # writes it into pyproject.toml
+pip install -e ".[qt]"
+git add external/cli-lexicon pyproject.toml
+git commit -m "cli-lexicon <version>"
+```
+
+`cli-lexicon pin --check` says what is out of step and changes nothing (without cli-lexicon
+installed: `PYTHONPATH=external/cli-lexicon/src python -m cli_lexicon pin`). Offline,
+`pip install -e external/cli-lexicon` first. `git config submodule.recurse true` makes every pull and
+checkout update the submodule. cli-lexicon itself is changed in its own repository.
 
 ## Documentation
 

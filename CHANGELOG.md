@@ -6,6 +6,17 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ---
 
+## Session 2026-12-20 — cli-lexicon as a submodule
+
+**122mi — cli-lexicon is a submodule (`external/cli-lexicon`), pinned to the same commit.**
+* User: "update the documentation in each including how to download and update the submodule".
+* `external/cli-lexicon`: cli-lexicon 0.7.0 (35e7053) as a git submodule; `pyproject.toml` pins the pip
+  dependency to its commit (it was unpinned). README, Installation: `git clone --recurse-submodules`;
+  getting the submodule later (`git submodule update --init external/cli-lexicon`) and updating it
+  (`git submodule update --remote`, `cli-lexicon pin`, `pip install`, commit). ruff skips `external/`.
+* smoke_122mi: `cli-lexicon pin --check` passes on the repository, and fails on a copy with a stale pin
+  (the control); it skips outside a git checkout or without cli-lexicon 0.7.0.
+
 ## Session 2026-12-19 — one command-line lexicon
 
 **122mh — `mufasa install completion` (was `mufasa completion install`).**
