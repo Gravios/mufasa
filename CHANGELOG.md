@@ -8,6 +8,11 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ## Session 2026-12-20 — cli-lexicon as a submodule
 
+**122mj — the cli-lexicon submodule and pin at 95b3b07.**
+* 122mi named cli-lexicon 35e7053, a commit that is not on GitHub (the same 0.7.0, made on other hashes of
+  0.5.1–0.6.1): `git submodule update --init` and `pip install` failed. Both now name 95b3b07, cli-lexicon
+  0.7.0 on its main. smoke_122mi checks it.
+
 **122mi — cli-lexicon is a submodule (`external/cli-lexicon`), pinned to the same commit.**
 * User: "update the documentation in each including how to download and update the submodule".
 * `external/cli-lexicon`: cli-lexicon 0.7.0 (35e7053) as a git submodule; `pyproject.toml` pins the pip

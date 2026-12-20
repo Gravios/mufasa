@@ -79,7 +79,7 @@ dependencies = [
     "numba>=0.60",                   # Blackwell-compat requires >=0.60
     "numexpr>=2.10",
     "joblib>=1.4",
-    "cli-lexicon @ git+https://github.com/Gravios/cli-lexicon.git@35e705307325661714ee5d9abe892eb302b1b34e",  # shared CLI lexicon: tab completion
+    "cli-lexicon @ git+https://github.com/Gravios/cli-lexicon.git@95b3b072fd4a827b2474d96ba4bc0895ba21ac18",  # shared CLI lexicon: tab completion
     # --- Tabular / IO -----------------------------------------------------
     "h5py>=3.11",
     "tables>=3.9",                    # PyTables, needed by DeepLabCut h5
