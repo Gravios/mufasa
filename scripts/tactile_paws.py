@@ -10,7 +10,8 @@ For each session it takes
 and writes, beside the tracking file (or into ``--out``):
 
 * ``<stem>.cam1.paws.parquet``: one row per contact (footfall). Its paw: LF, RF, LH, RH; ``tail``;
-  ``testes`` (with a ``testes`` marker in the tracking, ``--testes``: on it, on the midline; 122mo);
+  ``testes`` (with a ``testes`` marker in the tracking, ``--testes``: on it, on the midline; 122mo; or
+  ``estimate_testes.py``'s ``<tracking>.testes.fdlc.parquet`` beside it, 122mq);
   ``off`` (out of a paw's reach: noise, or something else pressing); ``?`` (no markers then).
   Onset, lift-off, duration, time of peak load; the pressure centroid on the runway (taxels, mm) and
   in the video (``x``, ``y``, the tracking's pixels); where it was against the body and the walking
@@ -1159,6 +1160,15 @@ def run_session(tracking, tactile, out_dir=None, video=None, homography=None, ca
     cam_t = np.asarray(cams[str(cam)]["frame_timestamps"], float)
     P = load_tracking(tracking, len(cam_t))
     n_track = len(next(iter(P.values()))[0])
+    testes_from = names["testes"] if names.get("testes") in P else None
+    sib = tracking.with_name(tracking.name[: -len(".fdlc.parquet")] + ".testes.fdlc.parquet") \
+        if tracking.name.endswith(".fdlc.parquet") else None
+    if testes_from is None and names.get("testes") and sib is not None and sib.is_file():
+        # 122mq: estimate_testes.py's estimate beside the tracking, for a pose model without the testes
+        te = load_tracking(sib, n_track)
+        if "testes" in te:
+            P[names["testes"]] = te["testes"]
+            testes_from = str(sib)
     if abs(n_track - len(cam_t)) > 2:
         print(f"  note: {n_track} tracked frames, {len(cam_t)} camera timestamps; matching by frame number")
     rw = Runway(df, meta, dt=dt)
@@ -1212,6 +1222,7 @@ def run_session(tracking, tactile, out_dir=None, video=None, homography=None, ca
                       "maps": "runway (column, row) taxels -> tracking pixels, on the floor; x, y and the paw markers"},
             "dt": dt, "bridge": bridge, "alternate": alternate, "likelihood_min": lmin, "markers": names,
             "weight_check": weight, "calibration": str(calibration) if calibration is not None else None,
+            "testes_from": testes_from,
             "layout": {"rows": ROWS, "cols": COLS, "pitch_mm": PITCH_MM, "board_ids_left_to_right": list(LAYOUT)}}
     _write(d, out_dir / f"{base}.paws.parquet", info)
     Hf = H_floor if H_floor is not None else H
@@ -1384,7 +1395,7 @@ def main(argv=None) -> int:
     for t in a.tracking:
         p = Path(t)
         files += sorted(p.rglob("*.fdlc.parquet")) if p.is_dir() else [p]
-    files = [f for f in files if not f.name.endswith(".paws.fdlc.parquet")]
+    files = [f for f in files if not f.name.endswith((".paws.fdlc.parquet", ".testes.fdlc.parquet"))]
     if not files:
         print("no tracking files found", file=sys.stderr)
         return 2

@@ -8,6 +8,25 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ## Session 2026-12-21 — the runway from above; the gait model calibrated on its footfalls
 
+**122mq — `scripts/estimate_testes.py`: the testes in every frame from the hips and the tail's base.**
+* User: "Estimate them, I can reposition them as necessary" (122mo's testes class needs the testes in the
+  tracking; the pose model of the 15-marker rig has none, and they will only be labelled on some frames).
+* Per frame: the hips' midpoint + f · (tail_V6 − it) + g · its length · the animal's left (toward hip_left).
+  f and g are the median over the testes labelled in a FreeDLC project (`--project`): a session's own from
+  `--min-labels` (5), else pooled, else the default (0.5 along, 0 across).
+* `<tracking>.testes.fdlc.parquet` beside the tracking (or `--out`): every frame, the likelihood the least of
+  the three markers' × 0.9. With `--project`: proposals on the labelled frames without the testes, in the
+  video's pixels, and `testes_import.sh` (`fdlc import labels … --frames … --propose`); accepting and moving
+  them gives the next run its f and g. `testes_fit.csv`: each session's f, g, their source, the labels' distance.
+* `tactile_paws.py` uses the estimate beside the tracking when the tracking has no testes marker (the metadata's
+  `testes_from` says which). A folder's run, `body_model_refine.py` and `tactile_gait_calibration.py` don't take
+  `.testes.fdlc.parquet` files for tracking.
+* On rat1 2026-02-11 the default puts the testes at the rear of the body between the hips, walking and sitting.
+* `tests/smoke_122mq_estimate_testes.py`: 5 checks (the offset recovered from labels and the left side; own,
+  pooled and default fits; proposals only where the testes aren't labelled, in the video's pixels; the
+  commands; `tactile_paws.py` with the estimate beside the tracking, one tracking file per session). Control:
+  with the left side flipped and the estimate unused, 2 fail.
+
 **122mp — `scripts/body_model_refine.py`: pose labels refined with the body; the body's size from a weighed mass.**
 * User: "could we refine the labels recursively using the biomechanical model?", then "Pick new frames to label",
   "Review existing labels", "I will import the previous poses for the body and head. The new markers should

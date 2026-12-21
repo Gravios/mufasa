@@ -357,7 +357,7 @@ def project_videos(project) -> list[dict]:
 
 
 def find_tracking(root, stem: str):
-    hits = sorted(h for h in Path(root).rglob(f"{stem}.cam*.fdlc.parquet") if ".paws." not in h.name)
+    hits = sorted(h for h in Path(root).rglob(f"{stem}.cam*.fdlc.parquet") if ".paws." not in h.name and ".testes." not in h.name)
     return next((h for h in hits if "-triplet" in h.name), hits[0] if hits else None)
 
 
