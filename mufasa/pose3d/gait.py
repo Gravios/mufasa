@@ -121,6 +121,8 @@ BOUNDS = {
     "paw_radius_mm": 6.0,          # the support polygon is the paws' hull widened by this
     "base_of_support_fore_mm": 23.0,   # left–right distance of the paws: 12–34 mm (5–95 %)
     "base_of_support_hind_mm": 29.0,   # 19–39 mm
+    "neutral_ahead_fore_mm": 0.0,  # 122mm: mid-stance this far ahead of the girdle pair's midpoint (− behind)
+    "neutral_ahead_hind_mm": 0.0,  #   (0: under it; a calibration from footfalls sets them)
     "lift_reach": 0.92,            # a planted paw lifts once its leg is this stretched
     "phase_offsets": {"LH": 0.0, "RH": 0.5, "LF": 0.394, "RF": 0.894},   # touch-down in the stride
     "duty_fore": None,             # None: from the laws at the current speed; a number holds it
@@ -143,6 +145,23 @@ def bounds_preset(name: str = "catwalk", scale: float = 1.0) -> dict:
     if name not in BOUND_SETS:
         raise ValueError(f"bounds {name!r}: one of {sorted(BOUND_SETS)}")
     return {**BOUNDS, **BOUND_SETS[name], "scale": float(scale)}
+
+
+def load_bounds(path, base: dict | None = None) -> dict:
+    """Bounds from a JSON file (122mm: e.g. ``tactile_gait_calibration.py``'s fit) over ``base``
+    (default :data:`BOUNDS`). Its keys must be :data:`BOUNDS`'s; lists become tuples; a
+    ``"bounds"`` object inside the file is used if there is one."""
+    import json
+    from pathlib import Path
+    d = json.loads(Path(path).read_text())
+    d = d.get("bounds", d)
+    unknown = sorted(set(d) - set(BOUNDS) - {"source", "fitted_from"})
+    if unknown:
+        raise ValueError(f"{path}: not gait bounds: {unknown}")
+    out = {**(base if base is not None else BOUNDS)}
+    for k, v in d.items():
+        out[k] = tuple(v) if isinstance(v, list) else v
+    return out
 
 
 def gait_laws(speed_mm_s: float, limb: str, bounds: dict | None = None) -> dict:
@@ -675,7 +694,12 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
     xyz = np.asarray(xyz, float)
     frames = np.asarray(frames, int)
     T = len(frames)
-    size = float(size) if size else animal_size(phys, names, xyz)
+    if size:
+        size, size_from = float(size), "given"
+    elif mass_g:                                   # 122mm: a weighed animal's size is its mass's cube root
+        size, size_from = (float(mass_g) / 1000.0 / phys.mass_kg) ** (1.0 / 3.0), "mass"
+    else:
+        size, size_from = animal_size(phys, names, xyz), "nose to tail base"
     mass = float(mass_g) / 1000.0 if mass_g else phys.mass_kg * size ** 3
     bk = float(b.get("scale", 1.0) or 1.0)                    # bounds: adult rat × scale
     tsc = math.sqrt(bk)
@@ -748,13 +772,16 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
 
     def neutral_xy(p, t):
         """Mid-stance: beside the midline between the girdle pair, half the base of support out
-        across the heading of what moves this girdle."""
+        across the heading of what moves this girdle (and ``neutral_ahead_*_mm`` along it, 122mm)."""
         i, j = PAWS.index(p), PAWS.index(PARTNER[p])
         mid = (gird[t, i, :2] + gird[t, j, :2]) / 2
         h = limb_h[p[1]][t]
         lat = np.array([-h[1], h[0]])                               # to the animal's left
         side = 1.0 if p[0] == "L" else -1.0
-        return mid + lat * side * bos_of(p) / 2
+        return mid + lat * side * bos_of(p) / 2 + h * ahead_of(p)
+
+    def ahead_of(p):
+        return float(b.get("neutral_ahead_fore_mm" if p[1] == "F" else "neutral_ahead_hind_mm", 0.0) or 0.0) * bk
 
     def bos_of(p):
         return b["base_of_support_fore_mm" if p[1] == "F" else "base_of_support_hind_mm"] * bk
@@ -984,6 +1011,7 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
     straight = level_mid & ~turning & ~sidestep
     sdf = _steps_table(steps, frames, out_pos, fps, straight=straight, v_fwd=v_fwd)
     summ = _summary(fdf, sdf, fps, size, mass, phys, b)
+    summ["size_from"] = size_from
     # flat: the run's record (run.toml) takes one level of tables
     for k, s in enumerate(SECTIONS):
         summ[f"{s}_mass_g"] = round(float(sec_m[k] * 1000), 1)
@@ -1154,4 +1182,4 @@ def read_gait(path) -> tuple[pd.DataFrame, dict]:
 
 
 __all__ = ["BOUNDS", "BodyPhysics", "GaitResult", "MOUSE_BOUNDS", "PAWS", "animal_size", "body_frame",
-           "estimate_gait", "gait_from_pose3d", "gait_laws", "TACTILEARENA_BOUNDS", "BOUND_SETS", "bounds_preset", "read_gait", "share_load", "support_margin", "write_gait"]
+           "estimate_gait", "gait_from_pose3d", "gait_laws", "load_bounds", "TACTILEARENA_BOUNDS", "BOUND_SETS", "bounds_preset", "read_gait", "share_load", "support_margin", "write_gait"]

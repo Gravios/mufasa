@@ -461,9 +461,18 @@ def _reconstruct_mono(pose: Pose2D, camera: Camera, cfg: MonoConfig, progress,
     huv = np.stack([U[m] for m in head], 1)
     hlk = np.stack([L[m] for m in head], 1)
     rh = RigidHead(cam0, head, (3, 4), (0, 2), cfg.head_width_mm, cfg.head_template_z)
-    good = np.flatnonzero((hlk > .95).all(1) & np.isfinite(huv).all((1, 2)))
+    seen = np.isfinite(huv).all((1, 2))
+    good = np.flatnonzero((hlk > .95).all(1) & seen)
     if len(good) < 50:
-        raise ValueError(f"only {len(good)} frames with all five head labels confident (> 0.95)")
+        # a model less sure of the head (122mm): its most confident frames, at least 0.8 on all five
+        worst = np.where(seen, hlk.min(1), -1.0)
+        cand = np.flatnonzero(worst > 0.8)
+        good = np.sort(cand[np.argsort(-worst[cand])][:300])
+        if len(good) < 50:
+            raise ValueError(f"only {len(cand)} frames with all five head labels above 0.8 "
+                             f"({int(((hlk > .95).all(1) & seen).sum())} above 0.95)")
+        say(f"head shape: {int(((hlk > .95).all(1) & seen).sum())} frames above 0.95; taking the {len(good)} most "
+            f"confident (all five ≥ {worst[good].min():.2f})")
     pick = np.sort(np.random.default_rng(0).choice(good, min(1500, len(good)), replace=False))
     say(f"head shape from {len(pick)} confident frames")
     err = rh.fit_template(huv[pick], hlk[pick])

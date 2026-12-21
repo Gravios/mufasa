@@ -6,7 +6,29 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ---
 
-## Session 2026-12-21 — the runway from above, to label footfalls on
+## Session 2026-12-21 — the runway from above; the gait model calibrated on its footfalls
+
+**122mm — what calibrating the gait model on footfalls needs: a head the pose model is less sure of, size from a weighed mass, bounds from a file, paws ahead of the girdles.**
+* User: "Can you use the labels across the sessions to build the mufasa biomechanical model that was planned
+  to estimate the positions of the feet?", then "Calibrate the gait model" and "Write up the patch and scripts
+  and I can run it here".
+* Single camera (`mono.py`): the head's shape was learned only from frames with all five head labels above
+  0.95, and stopped with fewer than 50. The strohA-xw-radstim model on TactileArena's videos puts its head
+  labels at 0.85–0.93 (12 frames above 0.95 on rat1 2026-02-11). Now, with fewer than 50 such frames, the 300
+  most confident with all five above 0.8, said in the log; below that it stops, saying so.
+* Gait (`gait.py`):
+  * Given a weighed mass and no size, the size is the cube root of the mass over the model's. On rat1
+    2026-02-11 the nose to a misplaced `back_V2` made the rat 0.57× the model (63 g); its weight, 385 g,
+    gives 1.06×. The summary's `size_from` says which (`mass`, `given`, `nose to tail base`).
+  * `neutral_ahead_fore_mm`, `neutral_ahead_hind_mm`: the neutral place along the heading from the girdle
+    pair's midpoint (0, as before, by default).
+  * `load_bounds(path)`: bounds from JSON over the defaults (lists → tuples, a `"bounds"` object used,
+    unknown keys refused). `mufasa-pose3d gait --bounds-file`; its line says the size's source.
+* docs/pose3d.md: the head's confident frames, the neutral place, bounds from a file, size from mass.
+* `tests/smoke_122mm_gait_calibration_hooks.py`: 6 checks (the head at 0.9 from its most confident frames,
+  3.4 mm; below 0.8 it stops; size from mass where a misplaced `back_V2` says 0.35×; paws moved along the
+  heading by the offsets; `load_bounds`; the command line). Control: without the fallback and the size from
+  mass, 3 fail.
 
 **122ml — `scripts/tactile_runway_video.py`: the TactileArena runway seen from straight above, with its pressure.**
 * User: "Could you make aux data image/video of the tactile sensor which I can use to label the pressures

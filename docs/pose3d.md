@@ -72,8 +72,11 @@ models; every label stays on its own line of sight, so the 3-D pose
 lands on the 2-D labels.
 
 1. **Rigid head.** The outline of the five head labels is learned from
-   the session (structure from motion over confident frames); its size
-   is the ear-to-ear distance (*Ear-to-ear distance*, default 36 mm).
+   the session (structure from motion over confident frames: all five
+   above 0.95; when fewer than 50 frames are, as with a model less sure
+   of the head, the 300 most confident with all five above 0.8, patch
+   122mm); its size is the ear-to-ear distance (*Ear-to-ear distance*,
+   default 36 mm).
    How far the nose and the top of the head sit below the ear line
    cannot be seen from above, so it is fixed
    (`MonoConfig.head_template_z`; default nose −18.4 mm, top of head
@@ -639,6 +642,16 @@ duty factors within 0.05 of the CatWalk laws at the same speed. Its fixed
 bounds remain available (*Bounds: TactileArena*; `--bounds tactilearena`).
 Mouse values (Mendes et al. 2015) are kept for reference.
 
+**Where the paws land against the girdles** (patch 122mm): at mid-stance a paw
+sits beside the midline between its girdle pair, half the base of support out,
+and `neutral_ahead_fore_mm` / `neutral_ahead_hind_mm` along the heading (0 by
+default: under the girdles' midpoint).
+
+**Bounds from a file** (patch 122mm): `mufasa-pose3d gait … --bounds-file B.json`
+puts a JSON file's bounds over `--bounds` (its keys must be the bounds above;
+lists become tuples; a `"bounds"` object inside is used if there is one;
+`mufasa.pose3d.gait.load_bounds`).
+
 The bounds are adult-rat values. For a juvenile, a mouse or an unusually
 large rat, `--gait-scale k` scales lengths by k and times by √k (dynamic
 similarity). `scripts/calibrate_gait_catwalk.py` re-fits the laws from the
@@ -651,7 +664,9 @@ strides within 8 mm and phases within 0.03 at 15, 30 and 50 cm/s. At
 30 fps, walking faster than about 45 cm/s is near the frame rate's
 limit: a 0.15 s stance is 4–5 frames.
 
-**Size and mass.** The animal's size against the model comes from the
+**Size and mass.** Given a weighed mass (`--mass-g`) and no size, the size
+is the cube root of the mass over the model's (patch 122mm; the summary's
+`size_from` says which). Otherwise the animal's size against the model comes from the
 straight distance from the nose to the tail's base, with the head low.
 (Patch 122kw used the path along the back. A dataset's back labels need
 not sit where the model's do, and noise lengthens a path through them;
