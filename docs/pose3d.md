@@ -207,6 +207,29 @@ On K7, 3000 frames:
   left/right confusions in the 2-D labels.
 * 0.055 s a frame: about 1.7 hours for K7's 108 000 frames on one core.
 
+**Size.** The body's size comes from an animal file, or `--mass-g` (the cube root of the weight over
+the model's, patch 122mp), or else from the nose to the tail's base. That last fails where `back_V2`
+is misplaced (TactileArena's rat1: 0.75× against 1.05× from its 385 g).
+
+**Refining labels with the body** (patch 122mp; `scripts/body_model_refine.py`). One round per
+session: the tracking with the labels made so far in a FreeDLC project laid over it (likelihood 1),
+the single-camera 3-D of the markers the body has, the body fitted to it (sized from the rat's
+weight), and the body's markers projected back into the image. A marker disagrees where it sits
+past 10 mm (at the floor's scale) or 2.5× its own median distance from the body, whichever is larger.
+The round proposes, in the video's pixels, for `fdlc import labels … --propose`:
+
+* on labelled frames, each labelled marker the body disagrees with, at the body's place (a label
+  error, a left/right swap, or the body wrong there: decided in napari);
+* new frames where the tracking and the body disagree most, spread over the session.
+
+Markers the body lacks (`testes`, the paws) stay as labelled. Each round starts again from the
+tracking with the labels as they are, so the body never feeds on its own output. Outputs per
+session: the body (3-D and in the image, for `fdlc import run`), the proposals, a review table, a
+summary per marker, a figure, and the import commands. On TactileArena's rat1 (2638 frames, 4 min on
+one core), with 30 frames' labels and the hips swapped on 5 of them, the 5 swapped `hip_right` labels
+went to review at 38–45 mm off; `hip_left` sits 30 px off the body in that session (its threshold
+followed), so its swaps did not stand out.
+
 ## 5. Heights and the floor
 
 A single camera sees heights worst near the floor, where a few pixels

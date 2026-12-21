@@ -8,6 +8,40 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ## Session 2026-12-21 — the runway from above; the gait model calibrated on its footfalls
 
+**122mp — `scripts/body_model_refine.py`: pose labels refined with the body; the body's size from a weighed mass.**
+* User: "could we refine the labels recursively using the biomechanical model?", then "Pick new frames to label",
+  "Review existing labels", "I will import the previous poses for the body and head. The new markers should
+  extend the current model. I will not be training a fdlc model."
+* A round per session:
+  * the tracking with the FreeDLC project's labels laid over it (likelihood 1);
+  * single-camera 3-D of the markers the body has;
+  * the body fitted (the virtual rodent, `smooth_pose3d`), sized from the rat's weight (`--mass`, `--mass-g`);
+  * its markers projected back into the image.
+  * A marker disagrees past `--threshold-mm` (10, at the floor's scale) or `--relative` (2.5) × its own median
+    distance from the body, whichever is larger: some markers sit off the body everywhere (rat1: back_V2,
+    tail_V6), and one threshold flagged 197 markers on 30 frames.
+* It proposes, in the video's pixels, for `fdlc import labels … --frames … --propose`:
+  * review: each labelled marker the body disagrees with, at the body's place;
+  * new: `--new` frames where the tracking and the body disagree most, spread over the session.
+* Markers the body lacks (`testes`, the paws) stay as labelled. Each round starts again from the tracking with
+  the labels as they are, so the body never feeds on its own output.
+* Outputs per session: the body (3-D and in the image, for `fdlc import run`), the proposals, `review.csv`,
+  `summary.json` (per marker: its threshold, its median distance, how often it disagrees), a figure. Per round:
+  `round<r>_import.sh` (the commands) and `round<r>_sessions.csv`. `--project` takes every video of a FreeDLC
+  project, found by its source file's name.
+* rat1 2026-02-11 (2638 frames, 4 min on one core), 30 frames' labels with the hips swapped on 5: all five swapped
+  `hip_right` labels went to review (38–45 mm off); `hip_left` sits 30 px off the body in that session, so its
+  threshold followed and its swaps did not stand out.
+* `smooth_pose3d(…, size=, mass_g=)`, `mufasa-pose3d smooth --model --mass-g`: the body's size from a weighed mass,
+  as the gait model's (122mm). From the nose to a misplaced back_V2 rat1 was 0.75×; from its 385 g, 1.05×.
+* A session with nothing to review no longer stops the round (found by the control below).
+* docs/pose3d.md: the size, the refinement.
+* `tests/smoke_122mp_body_model_refine.py`: 8 checks (labels by frame and scaled; merged; picks spread; frame
+  lists; a project's videos; the body's size from mass; a round on a synthetic rat with the hips swapped on 3 of
+  11 labelled frames: the three sent to review, 1 other marker flagged, the body's hip a third as far from the
+  truth as the swapped label; new frames, files, commands). Control: without the size from mass and the review,
+  2 fail.
+
 **122mo — `tactile_paws.py`: the testes, where the tracking has them.**
 * User: "I will create a new fdlc project and revise the annotations. Can you add Testes as a label?", then
   "Yes, add a testes class" (after "RH - probably tail/testicles" on a sitting rat's QC frame).

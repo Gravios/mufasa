@@ -219,6 +219,8 @@ def build_parser() -> argparse.ArgumentParser:
                                     "calibration")
     s.add_argument("--limits", choices=("model", "rat"), default="model",
                    help="--model: the knees' and ankles' ranges, the virtual rodent's (default) or the rat's")
+    s.add_argument("--mass-g", type=float, help="--model: the animal's weight; its size is the cube root of it over "
+                   "the model's (default: from the nose to the tail's base)")
     an = sub.add_parser("animal", help="calibrate the virtual rodent to an animal once, from one or more of its "
                                        "3-D pose files (size, label places); dynamics and smooth --model take it")
     an.add_argument("files", nargs="+", help="the animal's 3-D pose files")
@@ -455,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "smooth" and a.model:
         from mufasa.biomech.smoother import smooth_pose3d
         s = smooth_pose3d(a.input, a.out, fps=a.fps, calibrate_frames=a.calibrate, joints_out=a.joints_out,
-                          label_sigma=a.label_sigma, limits=a.limits, animal=a.animal,
+                          label_sigma=a.label_sigma, limits=a.limits, animal=a.animal, mass_g=a.mass_g,
                           progress=lambda msg: print(msg, flush=True))
         print(f"labels {s['model_mm_median']} mm from the body (median), {100 * s['flagged']:.2f} % flagged, "
               f"{s['filled']} gaps filled; wrote {a.out}" + (f" and {a.joints_out}" if a.joints_out else ""))

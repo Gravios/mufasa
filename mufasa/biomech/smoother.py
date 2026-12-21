@@ -92,10 +92,13 @@ def smooth_kinematics(M: RodentMJ, names, xyz_mm, fps: float, *, window: int = W
 
 
 def smooth_pose3d(path, out, *, fps: float | None = None, calibrate_frames: int = 400, joints_out=None,
-                  limits: str = "model", animal=None, progress=None, **kw) -> dict:
+                  limits: str = "model", animal=None, size: float | None = None, mass_g: float | None = None,
+                  progress=None, **kw) -> dict:
     """A 3-D pose file smoothed with the body: the model's labels in place of the observed
     ones, with ``<label>_model_mm`` and ``<label>_flag``; ``joints_out``: the joint angles too
-    (``q_<joint>_deg``, the root's position mm and orientation). Returns a summary."""
+    (``q_<joint>_deg``, the root's position mm and orientation). The body's size: an animal file's,
+    ``size``, the cube root of a weighed ``mass_g`` over the model's (122mp), else from the nose to
+    the tail's base. Returns a summary."""
     from pathlib import Path
 
     import pandas as pd
@@ -114,7 +117,13 @@ def smooth_pose3d(path, out, *, fps: float | None = None, calibrate_frames: int 
         size = M.size
         calibrate_frames = 0                          # the animal file's labels are calibrated
     else:
-        size = animal_size(BodyPhysics.virtual_rodent(), names, xyz)
+        phys = BodyPhysics.virtual_rodent()
+        if size:
+            size = float(size)
+        elif mass_g:
+            size = (float(mass_g) / 1000.0 / phys.mass_kg) ** (1.0 / 3.0)
+        else:
+            size = animal_size(phys, names, xyz)
         M = build(size, limits=limits)
     use = [k for k in names if k in M.labels]
     if len(use) < 4:
