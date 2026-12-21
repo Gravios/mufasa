@@ -6,6 +6,33 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ---
 
+## Session 2026-12-21 — the runway from above, to label footfalls on
+
+**122ml — `scripts/tactile_runway_video.py`: the TactileArena runway seen from straight above, with its pressure.**
+* User: "Could you make aux data image/video of the tactile sensor which I can use to label the pressures
+  myself", then "Rectified runway + pressure".
+* Per session, `<stem>.camN.runway.mp4`: the camera warped onto the runway through the floor's
+  homography, the 64 × 256 taxels at `--px-per-taxel` (4: 2 px/mm) with `--margin` taxels around (16:
+  32 mm), the pressed taxels over it (inferno, log scale from the threshold to 4095), the plates' outline
+  and seams, the time and frame in the margin.
+  * One output frame per video frame: a frame number is the same moment in the camera video, its tracking
+    and here. Each frame shows the most each taxel reached during it (the plates run at ~850 Hz), so a
+    touch between frames is not lost.
+  * Turned to match the camera (TactileArena's rig sees the runway turned 178°); `--runway-up` keeps the
+    runway's own orientation.
+  * Only the floor is to scale: what stands above it is displaced outward, as in the camera. A paw on the
+    plates sits on its own pressure.
+* `<stem>.camN.runway.toml`: pixel → taxel and mm (`runway_px_to_taxel`), output pixel → video pixel
+  (3 × 3), the sources. A frame's time is the tactile file's camera timestamps.
+* The floor's homography: TactileArena's per-recording `.mat` (`--homography`, `--homography-dir`,
+  `--annotations`), or a `tactile_paws.py` run's floor mapping (`--from-paws`, scaled from
+  `--track-width`). Batch over folders with `--video-root`, `--workers`, `--overwrite`, `--max-frames`.
+* On rat1 2026-02-11 (TactileArena's homography): 2638 frames in 40 s, 1152 × 384.
+* `tests/smoke_122ml_tactile_runway_video.py`: 14 checks on 122ma's synthetic session with a striped
+  floor video: the mapping both ways, the turn found, the floor rectified (each pixel its taxel's
+  stripe), the pressure on the footfalls (1 mm), the most over a frame, the `.toml`, a TactileArena
+  `.mat` on a 1920-px video, `--from-paws`, skipping. Control: with the turn ignored, 3 fail.
+
 ## Session 2026-12-20 — cli-lexicon as a submodule
 
 **122mk — README: the cli-lexicon submodule in a new clone and in one you already have.**
