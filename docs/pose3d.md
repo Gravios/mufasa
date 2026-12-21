@@ -230,6 +230,28 @@ one core), with 30 frames' labels and the hips swapped on 5 of them, the 5 swapp
 went to review at 38–45 mm off; `hip_left` sits 30 px off the body in that session (its threshold
 followed), so its swaps did not stand out.
 
+**Sweeping with the body's momentum** (patch 122mr; `mufasa.biomech.sweeps`, `body_model_refine.py
+--method sweeps`). The virtual rodent is carried from frame to frame at the velocity it had (an
+extended Kalman filter over every joint and the root), once forwards and once backwards. Each label is
+tested against the prediction before it is used: one the body's motion cannot reach is rejected on its
+own, and the body goes on with the other labels and its momentum. A left/right pair (hips, ears) that
+fits the prediction crossed is a swap, and that sweep goes on with the pair crossed back. A 3-D label
+from one camera is trusted across the line of sight more than along it. Hip and other skin-slip labels
+get twice the uncertainty: in high-speed X-ray of rats, skin-marker hip and knee angles are up to about
+30–40° off the bones (Bauman & Chang 2010; Eftaxiopoulou et al. 2014).
+
+The sweeps are better at finding bad labels than at placing the body, so by default the windowed fit
+places the body. It works on the labels the sweeps kept, with the swaps crossed back.
+`sweep_pose3d(..., estimate="sweeps")` fuses the two sweeps instead. On a synthetic walk this is the
+most accurate, but it lags a real rat's head and tail at 30 fps.
+
+Results on TactileArena's rat1:
+* **Planted errors (900 frames, labels moved 30–80 mm, hips swapped).** The sweeps followed by the
+  windowed fit found 93 % of the planted labels; the windowed fit alone found 70 %. The body ended up
+  nearer the truth.
+* **The refine round (2638 frames, 4 min).** All 5 frames with swapped hips went to review, both hips
+  on each and marked as swaps. The windowed fit alone had sent only `hip_right`.
+
 ## 5. Heights and the floor
 
 A single camera sees heights worst near the floor, where a few pixels

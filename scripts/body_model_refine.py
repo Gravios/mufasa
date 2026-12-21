@@ -39,6 +39,12 @@ tracked: ``fdlc import run`` shows it in napari), ``<stem>.r<r>.propose_review.f
 tracked, distance), ``<stem>.r<r>.summary.json``, ``<stem>.r<r>.png`` (per marker; over the session),
 and ``round<r>_import.sh``: the ``fdlc import`` commands.
 
+``--method sweeps`` (122mr) first sweeps the virtual rodent through the session forwards and backwards with
+its momentum (:mod:`mufasa.biomech.sweeps`): a label the body's motion cannot reach from the frames before it
+or from the frames after it is rejected on its own (``flagged``), and a left/right pair that fits crossed is
+a ``swap``. Step 3's windowed fit then places the body on the labels kept, the swaps crossed back. Flagged
+labels beyond their marker's usual distance and swaps are proposed for review even under the threshold.
+
 Usage
 -----
 ::
@@ -51,6 +57,8 @@ Usage
     # one session
     python scripts/body_model_refine.py --pose S.cam1-triplet.fdlc.parquet --camera S.camera.toml \\
         --labels …/labels.parquet --mass-g 400 --out /tmp/r --round 1
+    # the body swept with its momentum
+    python scripts/body_model_refine.py … --method sweeps
 """
 from __future__ import annotations
 
@@ -169,10 +177,14 @@ def frame_list(frames) -> str:
 # ---------------------------------------------------------------------------------------------
 def refine_session(pose, camera, out, *, stem=None, labels=None, label_scale: float = 1.0, mass_g=None,
                    round_: int = 1, threshold_mm: float = 10.0, relative: float = 2.5, n_new: int = 20, fps: float = 30.0,
-                   video_id: str | None = None, video_scale: float = 1.0, project=None, progress=None) -> dict:
+                   video_id: str | None = None, video_scale: float = 1.0, project=None, method: str = "smooth",
+                   progress=None) -> dict:
     """One round for one session (see the module's help). ``label_scale``: labels' pixels → the
-    tracking's; ``video_scale``: the tracking's → the video's registered pixels (for the proposals)."""
+    tracking's; ``video_scale``: the tracking's → the video's registered pixels (for the proposals);
+    ``method``: the body by ``smooth`` (windowed fit) or ``sweeps`` (forwards and backwards with its
+    momentum, :mod:`mufasa.biomech.sweeps`)."""
     from mufasa.biomech.smoother import smooth_pose3d
+    from mufasa.biomech.sweeps import sweep_pose3d
     from mufasa.pose3d.camera import Camera
     from mufasa.pose3d.io import write_pose3d
     from mufasa.pose3d.mono import MonoConfig, load_pose2d, reconstruct_mono
@@ -201,7 +213,12 @@ def refine_session(pose, camera, out, *, stem=None, labels=None, label_scale: fl
     # the body
     say(f"{stem}: the body")
     bodyf = Path(f"{base}.body_3d.parquet")
-    summ = smooth_pose3d(p3, bodyf, fps=fps, mass_g=mass_g)
+    if method == "sweeps":
+        summ = sweep_pose3d(p3, bodyf, fps=fps, camera=cam, mass_g=mass_g, progress=say)
+    elif method == "smooth":
+        summ = smooth_pose3d(p3, bodyf, fps=fps, mass_g=mass_g)
+    else:
+        raise ValueError(f"method {method!r}: smooth or sweeps")
     p3.unlink(missing_ok=True)
     body = pd.read_parquet(bodyf)
     used = summ["labels"]
@@ -227,13 +244,17 @@ def refine_session(pose, camera, out, *, stem=None, labels=None, label_scale: fl
         p = m[f"{k}_p"].to_numpy(float)[:n]
         flag = body[f"{k}_flag"].to_numpy(bool)[:n] if f"{k}_flag" in body else np.zeros(n, bool)
         mm = body[f"{k}_model_mm"].to_numpy(float)[:n] if f"{k}_model_mm" in body else np.full(n, np.nan)
+        swap = body[f"{k}_swap"].to_numpy(bool)[:n] if f"{k}_swap" in body else np.zeros(n, bool)
         bad = np.isfinite(dist[k]) & (dist[k] > thr_k[k])
+        if method == "sweeps":                  # its pair's swap; or the momentum rejects it, by more than
+            usual = np.nanmedian(mm[~is_lab]) if np.isfinite(mm[~is_lab]).sum() >= 50 else np.nanmedian(mm)
+            bad |= np.isfinite(dist[k]) & (swap | (flag & (mm > relative * usual)))     # its usual distance
         for i in np.flatnonzero(bad):
             rows.append((int(frames[i]), k, bool(is_lab[i]), round(float(dist[k][i]), 2),
                          round(float(dist[k][i] / px_mm), 1), round(float(mm[i]), 1), bool(flag[i]),
-                         round(float(p[i]), 3)))
+                         bool(swap[i]), round(float(p[i]), 3)))
     rv = pd.DataFrame(rows, columns=["frame", "marker", "labelled", "d_px", "d_mm_floor", "body_mm_3d", "flagged",
-                                     "likelihood"]).sort_values(["frame", "marker"])
+                                     "swap", "likelihood"]).sort_values(["frame", "marker"])
     rv.to_csv(f"{base}.review.csv", index=False)
     # proposals: in the video's registered pixels
     def prop(sel_frames, use_body) -> pd.DataFrame:
@@ -281,7 +302,8 @@ def refine_session(pose, camera, out, *, stem=None, labels=None, label_scale: fl
            for k in used}
     s = {"session": stem, "round": round_, "frames": int(n), "labelled_frames": len(labelled),
          "threshold_px_median": round(float(thr), 2), "threshold_mm": threshold_mm, "relative": relative,
-         "size": summ["size"],
+         "method": method, "size": summ["size"],
+         **({k: summ[k] for k in ("rejected_fwd", "rejected_bwd", "swaps", "filled") if k in summ}),
          "mass_g": mass_g, "body_mm_median": summ["model_mm_median"], "flagged": summ["flagged"],
          "review": {"frames": len(rev_frames), "markers": int(len(rev))},
          "new": {"frames": len(new_frames), "markers": int(len(new)), "list": frame_list(new_frames)},
@@ -385,6 +407,9 @@ def main(argv=None) -> int:
                     "distance from the body, whichever is larger (default 2.5)")
     ap.add_argument("--new", type=int, default=20, help="new frames to propose per session (default 20)")
     ap.add_argument("--fps", type=float, default=30.0)
+    ap.add_argument("--method", choices=("smooth", "sweeps"), default="smooth",
+                    help="the body: smooth (a windowed fit) or sweeps (forwards and backwards with its momentum; "
+                         "labels the momentum cannot reach either way, and left/right swaps, are proposed too)")
     ap.add_argument("--jobs", type=int, default=1)
     a = ap.parse_args(argv)
     out = Path(a.out)
@@ -405,7 +430,8 @@ def main(argv=None) -> int:
             mass = TP.body_weight(a.mass, stem.split("-")[-3], stem.split("-")[-2]) if a.mass else None
             jobs.append(dict(pose=trk, camera=camf, out=out, stem=stem, labels=v["labels"], label_scale=1 / vs,
                              mass_g=mass if mass and np.isfinite(mass) else None, round_=a.round,
-                             threshold_mm=a.threshold_mm, relative=a.relative, n_new=a.new, fps=a.fps, video_id=v["video_id"],
+                             threshold_mm=a.threshold_mm, relative=a.relative, n_new=a.new, fps=a.fps, method=a.method,
+                             video_id=v["video_id"],
                              video_scale=vs, project=a.project))
     else:
         if not (a.pose and a.camera):
@@ -413,7 +439,7 @@ def main(argv=None) -> int:
         vs = (a.video_width or a.track_width) / a.track_width
         jobs.append(dict(pose=a.pose, camera=a.camera, out=out, labels=a.labels, label_scale=1 / vs,
                          mass_g=a.mass_g, round_=a.round, threshold_mm=a.threshold_mm, relative=a.relative,
-                         n_new=a.new, fps=a.fps,
+                         n_new=a.new, fps=a.fps, method=a.method,
                          video_id=a.video_id, video_scale=vs, project=None))
     run = ProcessPoolExecutor(a.jobs).map if a.jobs > 1 and len(jobs) > 1 else map
     cmds = []
