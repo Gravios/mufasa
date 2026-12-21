@@ -10,6 +10,7 @@ For each session it takes
 and writes, beside the tracking file (or into ``--out``):
 
 * ``<stem>.cam1.paws.parquet``: one row per contact (footfall). Its paw: LF, RF, LH, RH; ``tail``;
+  ``testes`` (with a ``testes`` marker in the tracking, ``--testes``: on it, on the midline; 122mo);
   ``off`` (out of a paw's reach: noise, or something else pressing); ``?`` (no markers then).
   Onset, lift-off, duration, time of peak load; the pressure centroid on the runway (taxels, mm) and
   in the video (``x``, ``y``, the tracking's pixels); where it was against the body and the walking
@@ -784,8 +785,10 @@ def track_paws(t_on, t_off, pos_mm, fore_logit, left_fore, left_hind, ax, lat, w
 
 def assign(contacts: pd.DataFrame, P, cam_t, H, names, lmin, alternate: float, path=None, dt: float = 0.005, H_floor=None,
            walk_mm_s: float = 80.0, off_body: float = 0.6, min_stance: float = 0.08, fragment_mm: float = 16.0,
-           lateral_mm: float = 10.0, gait: bool = True, girdle_sd: float = 0.08, track: bool = True) -> pd.DataFrame:
-    """Label each contact LF, RF, LH, RH, tail, off (away from the animal) or ? (no markers).
+           lateral_mm: float = 10.0, gait: bool = True, girdle_sd: float = 0.08, track: bool = True,
+           testes_r: float = 0.12) -> pd.DataFrame:
+    """Label each contact LF, RF, LH, RH, tail, testes (where a testes marker is tracked), off (away
+    from the animal) or ? (no markers).
 
     While walking (the centre of pressure moving faster than ``walk_mm_s``), a footfall is placed
     against the walking path: ahead of the centre of pressure (fore) or behind (hind), and to its
@@ -859,11 +862,22 @@ def assign(contacts: pd.DataFrame, P, cam_t, H, names, lmin, alternate: float, p
     tail_still = (ax < 0.12) & (np.abs(lat) < 0.12) | (near_tail & (ax < 0.15))
     tail_walk = near_tail & (fwd < -45) & (np.abs(side_mm) < 12)
     tail = (known & ~off & np.where(on_path, tail_walk, tail_still)) | on_tail
-    limb = (known & ~tail & ~off) | (~known & on_path)
+    # 122mo: the testes, where the tracking has them: a contact on the midline within ``testes_r`` body
+    # lengths of the marker, and nearer it than the tail's, is the testes pressing (as when the rat sits)
+    testes = np.zeros(len(d), bool)
+    if names.get("testes") and names["testes"] in P:
+        te = marker_at(P, names["testes"], tm, cam_t, lmin)
+        with np.errstate(invalid="ignore"):
+            dte = np.linalg.norm(Q - te, axis=1)
+            dtl = np.linalg.norm(Q - tl, axis=1)
+            testes = (np.isfinite(dte) & (dte < testes_r * L) & (np.abs(np.nan_to_num(lat, nan=9.0)) < testes_r)
+                      & ~(dtl < dte) & ~off)
+        tail &= ~testes
+    limb = ((known & ~tail & ~off) | (~known & on_path)) & ~testes
     w = np.sqrt(np.maximum(d.load_integral.to_numpy(), 1.0))
     paw = np.array(["?"] * len(d), dtype=object)
     conf = np.full(len(d), np.nan)
-    paw[tail], paw[off] = "tail", "off"
+    paw[tail], paw[off], paw[testes] = "tail", "off", "testes"
     if limb.sum() >= 4:
         # fore or hind: the evidence of the walking path (ahead of / behind the centre of pressure)
         # and of the markers (along the hips → shoulder axis), each split in two per session, added
@@ -995,7 +1009,8 @@ def paw_markers(d: pd.DataFrame, pieces: pd.DataFrame, H, cam_t, dt) -> pd.DataF
                          "x": q[:, 0], "y": q[:, 1], "likelihood": 1.0})
 
 
-COLORS = {"LF": "#1f77b4", "RF": "#ff7f0e", "LH": "#2ca02c", "RH": "#d62728", "tail": "#9467bd", "off": "#bcbd22",
+COLORS = {"LF": "#1f77b4", "RF": "#ff7f0e", "LH": "#2ca02c", "RH": "#d62728", "tail": "#9467bd", "testes": "#8c564b",
+          "off": "#bcbd22",
           "?": "#7f7f7f"}
 
 
@@ -1007,7 +1022,7 @@ def qc_figure(path, d, reg, rw, H, P, cam_t, names, lmin, video=None, scale=1.0,
     gs = fig.add_gridspec(3, 4, height_ratios=[1.1, 1, 1])
     # gait diagram
     a = fig.add_subplot(gs[0, :])
-    order = ["LF", "RF", "LH", "RH", "tail", "off", "?"]
+    order = ["LF", "RF", "LH", "RH", "tail", "testes", "off", "?"]
     for i, p in enumerate(order):
         g = d[d.paw == p]
         a.broken_barh(list(zip(g.t_on, g.dur)), (i - 0.4, 0.8), color=COLORS[p])
@@ -1218,7 +1233,7 @@ def run_session(tracking, tactile, out_dir=None, video=None, homography=None, ca
         m.insert(0, "session", stem)
         m.to_csv(out_dir / f"{base}.paws-validation.csv", index=False)
         val = {"labels": len(m), "correct": int(m.match.sum()), "accuracy": round(float(m.match.mean()), 3)}
-    return {"session": stem, "status": "ok", "contacts": len(d), **{p: int(counts.get(p, 0)) for p in (*PAWS, "tail", "off", "?")},
+    return {"session": stem, "status": "ok", "contacts": len(d), **{p: int(counts.get(p, 0)) for p in (*PAWS, "tail", "testes", "off", "?")},
             "residual_px": round(reg["residual_px"], 2), "px_per_mm": round(reg["scale_px_per_mm"], 4),
             "rotation_deg": round(reg["rotation_deg"], 2), "mirror": reg["mirror"], **val, **weight,
             "seconds": round(time.time() - t0, 1),
@@ -1242,7 +1257,7 @@ def read_paws(path) -> tuple[pd.DataFrame, dict]:
     return t.to_pandas(), json.loads((t.schema.metadata or {}).get(META_KEY, b"{}"))
 
 
-DEFAULT_NAMES = {"shoulder": "back_T4", "hip_left": "hip_left", "hip_right": "hip_right", "tail": "tail_V6",
+DEFAULT_NAMES = {"shoulder": "back_T4", "hip_left": "hip_left", "hip_right": "hip_right", "tail": "tail_V6", "testes": "testes",
                  "head_left": "head_left", "head_right": "head_right",
                  "trunk": ["back_T4", "back_T8", "back_L2", "back_L6", "back_V2", "hip_left", "hip_right"]}
 
@@ -1355,6 +1370,8 @@ def main(argv=None) -> int:
     ap.add_argument("--hip-left", default=DEFAULT_NAMES["hip_left"])
     ap.add_argument("--hip-right", default=DEFAULT_NAMES["hip_right"])
     ap.add_argument("--tail", default=DEFAULT_NAMES["tail"])
+    ap.add_argument("--testes", default=DEFAULT_NAMES["testes"], help="the testes' marker, if tracked: contacts on it are "
+                    "'testes', not a paw (default: testes)")
     ap.add_argument("--head-left", default=DEFAULT_NAMES["head_left"], help="the left side's head marker (fore paws)")
     ap.add_argument("--head-right", default=DEFAULT_NAMES["head_right"])
     ap.add_argument("--trunk", nargs="+", default=DEFAULT_NAMES["trunk"])
@@ -1377,7 +1394,8 @@ def main(argv=None) -> int:
         ap.error("--homography is one session's; for several, use --homography-dir")
     vw, vh = (int(v) for v in a.video_size.lower().split("x"))
     mirror = {"no": False, "yes": True, "auto": None}[a.mirror]
-    names = {"shoulder": a.shoulder, "hip_left": a.hip_left, "hip_right": a.hip_right, "tail": a.tail, "trunk": a.trunk,
+    names = {"shoulder": a.shoulder, "hip_left": a.hip_left, "hip_right": a.hip_right, "tail": a.tail, "testes": a.testes,
+             "trunk": a.trunk,
              "head_left": a.head_left, "head_right": a.head_right}
     jobs, results = [], []
     for f in files:
@@ -1441,7 +1459,8 @@ def _report(r: dict) -> None:
         v += (f"; weight {r['body_g']:.0f} g: standing {r['standing_s']:.0f} s, past the calibration "
               f"{r['standing_over_range']:.0%}, else reads {r['standing_bw']:.0%} of it")
     print(f"{r['session']}: {r['contacts']} contacts (LF {r['LF']}, RF {r['RF']}, LH {r['LH']}, RH {r['RH']}, "
-          f"tail {r['tail']}, off-body {r['off']}, ? {r['?']}); registration {r['residual_px']} px, "
+          f"tail {r['tail']}" + (f", testes {r['testes']}" if r.get("testes") else "") + f", off-body {r['off']}, "
+          f"? {r['?']}); registration {r['residual_px']} px, "
           f"{r['px_per_mm']} px/mm, {r['rotation_deg']}°{' mirrored' if r['mirror'] else ''}{v}; {r['seconds']} s")
 
 

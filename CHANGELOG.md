@@ -8,6 +8,17 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ## Session 2026-12-21 — the runway from above; the gait model calibrated on its footfalls
 
+**122mo — `tactile_paws.py`: the testes, where the tracking has them.**
+* User: "I will create a new fdlc project and revise the annotations. Can you add Testes as a label?", then
+  "Yes, add a testes class" (after "RH - probably tail/testicles" on a sitting rat's QC frame).
+* With a `testes` marker in the tracking (`--testes` names it; FreeDLC's skeleton config RodentH5B7T3G1 has
+  it), a contact on the midline within 0.12 body lengths of it, and nearer it than the tail's marker, is
+  `testes`: not a paw, not the tail; the paw tracker skips it. Without the marker nothing changes.
+* The report, the summary and the QC figure count and colour them.
+* `tests/smoke_122mo_tactile_paws_testes.py`: 4 checks on 122ma's synthetic session with a testes marker
+  between the hips and the tail's base pressing while the rat stands: `testes` with the marker, `tail`
+  without; the other 39 contacts keep their labels; `--testes` names it. Control: with the class off, 2 fail.
+
 **122mn — `scripts/tactile_gait_calibration.py`: Mufasa's gait model calibrated on TactileArena's footfalls.**
 * User: "Calibrate the gait model", "Write up the patch and scripts and I can run it here. Generate whatever
   files you need for diagnostics and quality control".
