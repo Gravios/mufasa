@@ -378,10 +378,10 @@ def body_weight(mass_csv, rat: str, ymd: str) -> float:
     m = pd.read_csv(mass_csv, index_col=0)
     if rat not in m:
         return float("nan")
-    days = pd.to_datetime(m.index, format="%m/%d/%Y")
+    days = pd.to_datetime(m.index, format="%m/%d/%Y").as_unit("ns")      # pandas 3: microseconds otherwise (122mn)
     s = m[rat].to_numpy(float)
     ok = np.isfinite(s)
-    t = pd.Timestamp(ymd).value
+    t = pd.Timestamp(ymd).as_unit("ns").value
     return float(np.interp(t, days.asi8[ok], s[ok]))
 
 

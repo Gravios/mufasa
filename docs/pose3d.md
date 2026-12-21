@@ -652,6 +652,16 @@ puts a JSON file's bounds over `--bounds` (its keys must be the bounds above;
 lists become tuples; a `"bounds"` object inside is used if there is one;
 `mufasa.pose3d.gait.load_bounds`).
 
+**Calibrated on footfalls** (patch 122mn): `scripts/tactile_gait_calibration.py`
+measures these rules on TactileArena's runway, where pressure plates record every
+footfall. For each session it makes a camera from the plates' corners (TactileArena's
+homography, through `tactile_paws.py`), infers the 3-D pose, runs the gait model,
+and compares each confident footfall with it: where it lands against the girdles,
+stance and swing against speed, strides, the interlimb phases. It fits them on part
+of each rat's sessions and scores the model, default and fitted, on the rest. It
+writes `tactile_gait_bounds.json` (for `--bounds-file`), a report, and a QC figure
+per session. See the script's help for its inputs.
+
 The bounds are adult-rat values. For a juvenile, a mouse or an unusually
 large rat, `--gait-scale k` scales lengths by k and times by √k (dynamic
 similarity). `scripts/calibrate_gait_catwalk.py` re-fits the laws from the

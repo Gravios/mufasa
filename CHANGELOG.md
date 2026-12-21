@@ -8,6 +8,48 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ## Session 2026-12-21 — the runway from above; the gait model calibrated on its footfalls
 
+**122mn — `scripts/tactile_gait_calibration.py`: Mufasa's gait model calibrated on TactileArena's footfalls.**
+* User: "Calibrate the gait model", "Write up the patch and scripts and I can run it here. Generate whatever
+  files you need for diagnostics and quality control".
+* The sessions: the `.paws.parquet` of `tactile_paws.py` (with `--annotations`: the floor from TactileArena's
+  homographies), those marked good in `tactile_sessions_selected.csv` (`--selection`). 72 of 76 passed: the
+  plates' alignment against TactileArena's floor (scale 0.80–0.95 of the markers', turn within 5°) and ≥ 90 %
+  of the blind labels right at confidence > 0.8. 10 011 footfalls; on them the blind labels are 97.8 % right.
+* Stages, each skipping what is done (`--stages`, `--overwrite`):
+  1. cameras: straight down, from the plates' corners (512 × 128 mm; the scale from their length: their
+     outline is 4.4–4.6× as long as wide in the image, not 4.0) and the point below the camera from the box's
+     vertical edges (`--box CAM=labels.parquet`, FreeDLC labels of the empty box: `floor_1…4`, `top_1…4`). The
+     camera's height is `--camera-height`, or comes from the box and `--wall-height`: the tops spread ×1.328 from
+     the floor corners, so 200 mm walls put the camera 810 mm up.
+  2. `mufasa-pose3d infer` per session (`--jobs`, `--device`).
+  3. gait, default bounds, with size and mass from the rat's weight that day (`--mass`).
+  4. measure: each confident footfall at mid-stance against the model's girdles and heading (ahead, out),
+     the speeds, stance, swing, stride, phases.
+  5. fit on the training sessions (`--test` of each rat's held out): stance and swing laws per limb, stride
+     law, shortest stance, swing range, the laws' speeds, base of support and neutral offsets fore and hind,
+     phases → `tactile_gait_bounds.json`.
+  6. gait again with them. 7. score: paw down at mid-stance, distance to the model's stance, nearest planted
+     paw right, onset error. 8. `report.md`.
+* Diagnostics: `sessions.csv` (status per stage), `cameras/cameras.csv`, `pose3d/logs/`, `qc/<session>.png`
+  (the floor and the timeline, plates against default and fitted), `fit_laws.png`, `fit_offsets.png`,
+  `speed_check.png`, `scores.png`, `scores_footfalls.parquet`, `scores_sessions.csv`.
+* The laws are fitted against the plates' speed (the centre of pressure's path). The model's 3-D limb speed
+  follows it poorly: correlation −0.05 overall on the five sessions here (0.8 in two, about 0 or below in
+  three), up to 2.7 m/s. `speed_check.png` shows it per session.
+* On the five sessions with raw data here (four to fit, one held out, 110 s): held out, the distance to the
+  model's stance of that paw went from 31 to 18 mm (within 20 mm: 23 → 38 %), the paw down at mid-stance
+  85 → 73 %, the nearest planted paw right 65 → 61 %. The paws land about 18 mm behind the shoulders' midpoint
+  and 30–35 mm ahead of the hips'.
+* Scored from the plates' side only: stances the model has off the plates count neither way.
+* `tactile_paws.py`: `body_weight` compared days in microseconds (pandas 3) with a timestamp in nanoseconds
+  and gave every rat its last weighing; both in nanoseconds now (smoke_122ma 16/16, was 15/16).
+* docs/pose3d.md: the calibration.
+* `tests/smoke_122mn_tactile_gait_calibration.py`: 11 checks with known answers (the camera's height and
+  the point below it from a projected box; the laws through outliers; footfalls against the girdles; phases;
+  the fit recovering laws and offsets, read back by `load_bounds`; scoring and a swapped paw; the split; the
+  sessions and the cameras stage on 122ma's synthetic session). Control: with the offsets' signs flipped,
+  2 fail.
+
 **122mm — what calibrating the gait model on footfalls needs: a head the pose model is less sure of, size from a weighed mass, bounds from a file, paws ahead of the girdles.**
 * User: "Can you use the labels across the sessions to build the mufasa biomechanical model that was planned
   to estimate the positions of the feet?", then "Calibrate the gait model" and "Write up the patch and scripts
