@@ -356,6 +356,23 @@ def phase_spread(m: pd.DataFrame) -> dict:
 SPEED = "speed_mm_s"        # the laws' speed: the plates' (the walking path's), not the 3-D limb speed (noisier)
 
 
+def recover_status(S: pd.DataFrame, out: Path) -> int:
+    """Fill each session's empty camera and stage statuses from what an earlier run left in ``out``
+    (an earlier ``--overwrite`` run of later stages could have saved them empty). Returns how many."""
+    n = 0
+    for i, r in S.iterrows():
+        cam = out / "cameras" / f"{r.session}.camera.toml"
+        have = {"camera_file": str(cam) if cam.exists() else "",
+                "pose3d_status": "ok" if (out / "pose3d" / f"{r.session}_3d.parquet").exists() else "",
+                "default_status": "ok" if (out / "gait" / f"{r.session}.default_gait.parquet").exists() else "",
+                "fitted_status": "ok" if (out / "gait" / f"{r.session}.fitted_gait.parquet").exists() else ""}
+        for c, v in have.items():
+            if v and not str(S.at[i, c]):
+                S.at[i, c] = v
+                n += 1
+    return n
+
+
 def fit_bounds(m: pd.DataFrame, walk_mm_s: float = 100.0) -> tuple[dict, dict]:
     """Gait bounds from measured footfalls (the training sessions'), and how each was fitted.
     Speeds are the plates' (the centre of pressure's path at touch-down)."""
@@ -652,7 +669,7 @@ def main(argv=None) -> int:
         print("no sessions found", file=sys.stderr)
         return 2
     sp = out / "sessions.csv"
-    if sp.exists() and not a.overwrite:                      # carry on from an earlier run
+    if sp.exists():                  # carry on from an earlier run (--overwrite redoes the stages asked, not the rest)
         old = pd.read_csv(sp).set_index("session")
         for c in ("split", "camera_file", "camera_note", "pose3d_status", "default_status", "fitted_status"):
             if c in old:
@@ -715,6 +732,8 @@ def main(argv=None) -> int:
     p3 = lambda s: out / "pose3d" / f"{s}_3d.parquet"  # noqa: E731
     gpath = lambda s, w: out / "gait" / f"{s}.{w}_gait.parquet"  # noqa: E731
     spath = lambda s, w: out / "gait" / f"{s}.{w}_steps.csv"  # noqa: E731
+    if recover_status(S, out):
+        save()
 
     # 2. 3-D -------------------------------------------------------------------------------- #
     if "pose3d" in stages:
@@ -807,6 +826,10 @@ def main(argv=None) -> int:
                     parts.append(sc)
             qc_session(out / "qc" / f"{r.session}.png", r.session, ff, st.get("default"), st.get("fitted"), cam_t,
                        r.split)
+        if not parts:
+            print("score: no session with its model's steps to score (the gait stage has not run, or failed: see "
+                  "sessions.csv)", file=sys.stderr)
+            return 1
         SC = pd.concat(parts, ignore_index=True)
         SC.to_parquet(out / "scores_footfalls.parquet", index=False)
         per = pd.DataFrame([{"session": s, "bounds": b, "split": sp_, **summarise(g)}
