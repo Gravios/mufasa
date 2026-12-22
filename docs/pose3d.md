@@ -707,6 +707,15 @@ of each rat's sessions and scores the model, default and fitted, on the rest. It
 writes `tactile_gait_bounds.json` (for `--bounds-file`), a report, and a QC figure
 per session. See the script's help for its inputs.
 
+**The walking timing, only where the rat walks** (patch 122mu): the laws and the
+interlimb phases come from walking rats. With `clock_min_speed_mm_s` above 0, a limb
+pair slower than that is off the stride clock: a paw is moved once its neutral place
+is `relax_shift_mm` (25) from it, one of a pair at a time, in balance. 0 (the default)
+keeps the clock at every speed; the calibration sets it to the speed its laws were
+fitted from (100 mm/s). Its scores also say how often the paw would be down by chance
+(the model's steps shifted ½–1½ s): the model knows the rat's stepping only as far
+as it beats that.
+
 The bounds are adult-rat values. For a juvenile, a mouse or an unusually
 large rat, `--gait-scale k` scales lengths by k and times by √k (dynamic
 similarity). `scripts/calibrate_gait_catwalk.py` re-fits the laws from the

@@ -102,6 +102,7 @@ OBS_STANCE_MM_S = 40.0      # a seen paw slower than this (× √size) is plante
 OBS_FLOOR_MM = 12.0         # ... if no higher than this above the floor (× size)
 OBS_MIN_FRAMES = 3          # stances and swings seen shorter than this are merged into their neighbours
 PAW_MIN_LIKELIHOOD = 0.9    # a paw's 2-D label below this is not seen
+RELAX_SMOOTH_S = 0.15       # 122mu: the speed that switches the walking timing on is smoothed over this (s)
 TRUNK = ("back_T4", "back_T8", "back_L2", "back_L6", "back_V2")
 
 # uninjured adult rats on a CatWalk (Neckel et al. 2013, pre-injury runs: 108 rats, 5780 strides;
@@ -127,6 +128,9 @@ BOUNDS = {
     "phase_offsets": {"LH": 0.0, "RH": 0.5, "LF": 0.394, "RF": 0.894},   # touch-down in the stride
     "duty_fore": None,             # None: from the laws at the current speed; a number holds it
     "duty_hind": None,
+    "clock_min_speed_mm_s": 0.0,   # 122mu: slower than this (the limb pair's own speed) the walking timing is off:
+                                   #   a paw is moved when the body has left it, not by the stride clock (0: always on)
+    "relax_shift_mm": 25.0,        #   ... that is, when its neutral place is this far from it, in any direction
     "stability_tol_mm": 6.0,       # the extrapolated CoM may be this far outside the support
     "scale": 1.0,                  # lengths × scale, times × √scale (an animal unlike an adult rat)
     "source": "CatWalk, uninjured adult female rats (Neckel et al. 2013, Mendeley sg3d7dv345); "
@@ -820,6 +824,13 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
             xy = g[:2] + 0.85 * (xy - g[:2])
         return xy
 
+    clock_v = float(b.get("clock_min_speed_mm_s", 0.0) or 0.0) * tsc         # speed scales as √length
+    walk_v = {L: _smooth(np.nan_to_num(limb_fwd[L]), fps, RELAX_SMOOTH_S) for L in limb_fwd} if clock_v > 0 else {}
+
+    def timed(p, t):
+        """The walking timing (stride clock, partner's lag) holds for paw p now (122mu)."""
+        return clock_v <= 0 or walk_v[p[1]][t] >= clock_v
+
     def clock_lift_ok(p, t, now, period):
         """The other side's paw planted for (duty − ½) of a stride (CatWalk rats lift a paw that
         long after the other side's landed; at most a minimum stance); no condition once the
@@ -893,13 +904,18 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
             d = np.linalg.norm(np.r_[foot[p], 0.0] - g)
             behind = float(np.dot(foot[p] - neutral_xy(p, t), limb_h[p[1]][t]))
             forced = d > reach[p]
-            wanted = d > b["lift_reach"] * reach[p] or behind < -max(half_stance(p, t), 0.25 * stride)
+            on_clock = timed(p, t)
+            if on_clock:
+                wanted = d > b["lift_reach"] * reach[p] or behind < -max(half_stance(p, t), 0.25 * stride)
+            else:                                         # 122mu: not walking — moved when the body has left it
+                wanted = (d > b["lift_reach"] * reach[p]
+                          or np.linalg.norm(foot[p] - neutral_xy(p, t)) > b["relax_shift_mm"] * bk)
             clock = False
             # the stride clock: past this paw's stance (duty) in its cycle, planted since before
             # (CatWalk rats: hind left 0, hind right ½, fore left 0.39, fore right 0.89)
             duty = gait_laws(lsp(p, t), p, b)["duty"]
             psi = (phi - offs[p]) % 1.0
-            if (np.isfinite(period) and period < 4.0 and psi >= duty and behind < 0
+            if (on_clock and np.isfinite(period) and period < 4.0 and psi >= duty and behind < 0
                     and since[p] <= now - (psi - duty) * period):
                 wanted = clock = True
             if forced or (wanted and now - since[p] >= st_min):
@@ -907,8 +923,10 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
         for soft, off_clock, _, p in sorted(want):
             if p not in planted:
                 continue
-            if soft and not clock_lift_ok(p, t, now, period):
+            if soft and timed(p, t) and not clock_lift_ok(p, t, now, period):
                 continue
+            if soft and not timed(p, t) and state[PARTNER[p]] != "stance":
+                continue                                    # one of a pair at a time
             if soft and off_clock:
                 # dynamic balance (Hof 2008): the extrapolated CoM, when the paw lands one swing
                 # from now, over the other planted paws and the paw where it will land
@@ -925,7 +943,7 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
             # up), within the swings seen; a paw lifted off the clock swings its usual time
             dur = gait_laws(lsp(p, t), p, b)["swing_s"]
             psi = (phi - offs[p]) % 1.0
-            if np.isfinite(period) and period < 4.0 and psi >= gait_laws(lsp(p, t), p, b)["duty"]:
+            if timed(p, t) and np.isfinite(period) and period < 4.0 and psi >= gait_laws(lsp(p, t), p, b)["duty"]:
                 dur = (1.0 - psi) * period
             land_at[p] = now + float(np.clip(dur, sw_min, sw_max))
         # 2. touch-downs

@@ -373,6 +373,10 @@ def recover_status(S: pd.DataFrame, out: Path) -> int:
     return n
 
 
+RELAX_SHIFT_MM = 25.0       # slower than walking, a paw is moved once the body has left it by this (15, 25 and 35
+                            # mm tried on the 48 training sessions; 15 steps more, 35 places walking paws worse)
+
+
 def fit_bounds(m: pd.DataFrame, walk_mm_s: float = 100.0) -> tuple[dict, dict]:
     """Gait bounds from measured footfalls (the training sessions'), and how each was fitted.
     Speeds are the plates' (the centre of pressure's path at touch-down)."""
@@ -421,6 +425,8 @@ def fit_bounds(m: pd.DataFrame, walk_mm_s: float = 100.0) -> tuple[dict, dict]:
     info["phase_offsets"] = phase_spread(m)
     b["duty_fore"] = None
     b["duty_hind"] = None
+    # 122mu: the laws and phases come from walking footfalls only, so they hold from that speed up
+    b["clock_min_speed_mm_s"], b["relax_shift_mm"] = float(walk_mm_s), RELAX_SHIFT_MM
     unknown = set(b) - set(BOUNDS)
     assert not unknown, unknown
     info["footfalls"] = {"all": int(len(m)), "walking": int(len(w))}
@@ -430,12 +436,18 @@ def fit_bounds(m: pd.DataFrame, walk_mm_s: float = 100.0) -> tuple[dict, dict]:
 # ---------------------------------------------------------------------------------------------
 # 7. score
 # ---------------------------------------------------------------------------------------------
+CHANCE_S = np.array([0.5, 0.7, 0.9, 1.1, 1.3, 1.5])
+
+
 def score_session(ff: pd.DataFrame, steps: pd.DataFrame, cam_t: np.ndarray) -> pd.DataFrame:
     """Each footfall against the model's stances: ``down`` (its paw in stance at mid-stance),
     ``err_mm`` (from that stance), ``nearest_right`` (the nearest planted paw is the same paw),
-    ``onset_err_s`` (model − plates)."""
+    ``onset_err_s`` (model − plates), ``down_chance`` (how often its paw is in stance ½–1½ s before and
+    after: what ``down`` would be if the model's timing knew nothing, 122mu)."""
     s = steps.copy()
     on, off = s.on_frame.to_numpy(), s.off_frame.to_numpy()
+    dt = float(np.median(np.diff(cam_t))) if len(cam_t) > 1 else 1 / 30
+    shift = np.unique(np.round(np.r_[-CHANCE_S, CHANCE_S] / dt)).astype(int)
     rows = []
     for _, r in ff.iterrows():
         f = r.frame_mid
@@ -446,9 +458,11 @@ def score_session(ff: pd.DataFrame, steps: pd.DataFrame, cam_t: np.ndarray) -> p
         e = float(err[same].min()) if down else np.nan
         onset = float(cam_t[min(int(on[same][np.argmin(err[same])]), len(cam_t) - 1)] - r.t_on) if down else np.nan
         near = s.paw.to_numpy()[cur][np.argmin(err[cur])] if cur.any() else None
-        rows.append((down, e, near == r.paw if near is not None else False, onset))
+        mine = s.paw.to_numpy() == r.paw
+        ch = float(np.mean([(mine & (on <= f + k) & (off >= f + k)).any() for k in shift]))
+        rows.append((down, e, near == r.paw if near is not None else False, onset, ch))
     out = ff[["session", "contact", "paw", "t_on", "t_off", "moving", "wx", "wy"]].copy()
-    out[["down", "err_mm", "nearest_right", "onset_err_s"]] = pd.DataFrame(rows, index=ff.index)
+    out[["down", "err_mm", "nearest_right", "onset_err_s", "down_chance"]] = pd.DataFrame(rows, index=ff.index)
     out["down"] = out.down.astype(bool)
     out["nearest_right"] = out.nearest_right.astype(bool)
     return out
@@ -456,6 +470,7 @@ def score_session(ff: pd.DataFrame, steps: pd.DataFrame, cam_t: np.ndarray) -> p
 
 def summarise(sc: pd.DataFrame) -> dict:
     return {"footfalls": int(len(sc)), "down": round(float(sc.down.mean()), 3) if len(sc) else np.nan,
+            "down_chance": round(float(sc.down_chance.mean()), 3) if len(sc) and "down_chance" in sc else np.nan,
             "within_20mm": round(float((sc.err_mm < 20).mean()), 3) if len(sc) else np.nan,
             "median_err_mm": round(float(np.nanmedian(sc.err_mm)), 1) if sc.err_mm.notna().any() else np.nan,
             "nearest_right": round(float(sc.nearest_right.mean()), 3) if len(sc) else np.nan,
@@ -890,17 +905,20 @@ def write_report(out: Path, S: pd.DataFrame, a) -> None:
     sp = out / "scores_sessions.csv"
     if (out / "scores_footfalls.parquet").exists():
         SC = pd.read_parquet(out / "scores_footfalls.parquet")
-        L += ["## Scores", "", "| bounds | sessions | footfalls | paw down | within 20 mm | median error (mm) | "
-              "nearest planted paw right | onset error (s) |", "|---|---|---|---|---|---|---|---|"]
+        pct = lambda x: f"{x:.0%}" if np.isfinite(x) else "–"  # noqa: E731
+        L += ["## Scores", "", "| bounds | sessions | footfalls | paw down | by chance | within 20 mm | median error (mm) | "
+              "nearest planted paw right | onset error (s) |", "|---|---|---|---|---|---|---|---|---|"]
         for (b_, sp_), g in SC.groupby(["bounds", "split"]):
             s = summarise(g)
-            L.append(f"| {b_} | {sp_} | {s['footfalls']} | {s['down']:.0%} | {s['within_20mm']:.0%} | "
+            L.append(f"| {b_} | {sp_} | {s['footfalls']} | {s['down']:.0%} | {pct(s['down_chance'])} | {s['within_20mm']:.0%} | "
                      f"{s['median_err_mm']} | {s['nearest_right']:.0%} | {s['median_abs_onset_s']} |")
-        L += ["", "Walking and standing (held out):", "", "| bounds | walking | footfalls | paw down | median error (mm) | "
-              "nearest right |", "|---|---|---|---|---|---|"]
+        L += ["", "By chance: the same model's steps shifted ½–1½ s in time. Paw down no higher than this says the "
+              "model's timing does not follow the rat's.",
+              "", "Walking and standing (held out):", "", "| bounds | walking | footfalls | paw down | by chance | "
+              "median error (mm) | nearest right |", "|---|---|---|---|---|---|---|"]
         for (b_, mv), g in SC[SC.split == "test"].groupby(["bounds", "moving"]):
             s = summarise(g)
-            L.append(f"| {b_} | {bool(mv)} | {s['footfalls']} | {s['down']:.0%} | {s['median_err_mm']} | "
+            L.append(f"| {b_} | {bool(mv)} | {s['footfalls']} | {s['down']:.0%} | {pct(s['down_chance'])} | {s['median_err_mm']} | "
                      f"{s['nearest_right']:.0%} |")
         L += ["", "![scores](scores.png)", ""]
         if sp.exists():
