@@ -131,6 +131,12 @@ BOUNDS = {
     "clock_min_speed_mm_s": 0.0,   # 122mu: slower than this (the limb pair's own speed) the walking timing is off:
                                    #   a paw is moved when the body has left it, not by the stride clock (0: always on)
     "relax_shift_mm": 25.0,        #   ... that is, when its neutral place is this far from it, in any direction
+    "load_ahead_still": 0.0,       # 122mx: the weight this far ahead of the model's centre of mass, as a share of the
+    "load_ahead_walk": 0.0,        #   hips-to-shoulders distance: at rest, and from load_walk_mm_s up (loads only, not steps)
+    "load_walk_mm_s": 100.0,
+    "rear_height_mm": 80.0,        # 122mx: shoulders above this: up on the hind legs ...
+    "rear_down_mm": 65.0,          #   ... until they are below this
+    "rear_min_s": 0.3,             #   shorter ups, and shorter downs between two ups, are not counted
     "stability_tol_mm": 6.0,       # the extrapolated CoM may be this far outside the support
     "scale": 1.0,                  # lengths × scale, times × √scale (an animal unlike an adult rat)
     "source": "CatWalk, uninjured adult female rats (Neckel et al. 2013, Mendeley sg3d7dv345); "
@@ -602,6 +608,47 @@ class GaitResult:
     summary: dict
 
 
+def _runs(on) -> list[tuple[int, int]]:
+    """[first, past the last) of each run of True."""
+    d = np.diff(np.r_[0, np.asarray(on, int), 0])
+    return list(zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1), strict=True))
+
+
+def rearing(height, fps: float, up_mm: float = 80.0, down_mm: float = 65.0, min_s: float = 0.3) -> np.ndarray:
+    """Is the animal up on its hind legs, per frame (122mx): from where the shoulders pass ``up_mm``, back to
+    where they left ``down_mm`` and on to where they are below it again; downs, then ups, shorter than
+    ``min_s`` dropped."""
+    z = np.nan_to_num(np.asarray(height, float), nan=-np.inf)
+    up = np.zeros(len(z), bool)
+    for a, e in _runs(z > down_mm):
+        up[a:e] = (z[a:e] > up_mm).any()
+    n = min_s * fps
+    for a, e in _runs(~up):
+        if a > 0 and e < len(up) and e - a < n:
+            up[a:e] = True
+    for a, e in _runs(up):
+        if e - a < n:
+            up[a:e] = False
+    return up
+
+
+REAR_COLUMNS = ["start_frame", "end_frame", "start_s", "end_s", "duration_s", "peak_height_mm", "peak_s", "x", "y",
+                "moved_mm"]
+
+
+def rear_table(frames: pd.DataFrame, fps: float) -> pd.DataFrame:
+    """A row per rear (122mx) from a gait table's ``rearing``: start, end (its last frame) and duration, the
+    shoulders' peak height and when, where the hips were (mm, median) and how far they moved in it."""
+    rows = []
+    f, z = frames.frame.to_numpy(), frames.shoulder_height_mm.to_numpy(float)
+    hip = np.c_[(frames.LH_girdle_x + frames.RH_girdle_x) / 2, (frames.LH_girdle_y + frames.RH_girdle_y) / 2]
+    for a, e in _runs(frames.rearing.to_numpy(bool)):
+        k = a + int(np.nanargmax(z[a:e]))
+        rows.append((int(f[a]), int(f[e - 1]), f[a] / fps, f[e - 1] / fps, (f[e - 1] - f[a] + 1) / fps, z[k], f[k] / fps,
+                     *np.nanmedian(hip[a:e], 0), float(np.linalg.norm(hip[e - 1] - hip[a]))))
+    return pd.DataFrame(rows, columns=REAR_COLUMNS).round(3)
+
+
 def _unit_xy(v) -> np.ndarray:
     """Rows scaled to unit length (NaN where zero or missing)."""
     v = np.asarray(v, float)
@@ -1007,6 +1054,15 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
     # 3. loads
     loads = np.zeros((T, 4))
     zmp = com[:, :2] - com[:, 2:3] * acc[:, :2] / np.maximum(G_MM + acc[:, 2:3], 0.2 * G_MM)
+    hip, sho = gird[:, 2:4].mean(1), gird[:, :2].mean(1)
+    if b["load_ahead_still"] or b["load_ahead_walk"]:
+        # 122mx: the plates put the weight ahead of the model's centre of mass, more so in a walking rat;
+        # not in one that is up (its trunk's level part shrinks, and the shift fades as the shoulders rise)
+        run = np.clip(_smooth(np.nan_to_num(speed), fps, 0.5) / (b["load_walk_mm_s"] * tsc), 0, 1)
+        share = b["load_ahead_still"] + (b["load_ahead_walk"] - b["load_ahead_still"]) * run
+        top, low = b["rear_height_mm"] * bk, b["rear_down_mm"] * bk
+        share = share * np.clip((top - sho[:, 2]) / max(top - low, 1e-6), 0, 1)
+        zmp = zmp + np.nan_to_num(share[:, None] * (sho - hip)[:, :2])
     margin = np.full(T, np.nan)
     for t in range(T):
         on = np.flatnonzero(out_con[t] == 1)
@@ -1023,6 +1079,8 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
     cols = {"frame": frames, "valid": valid, "com_x": com[:, 0], "com_y": com[:, 1], "com_z": com[:, 2],
             "speed_mm_s": speed, "zmp_x": zmp[:, 0], "zmp_y": zmp[:, 1], "xcom_x": xcom[:, 0], "xcom_y": xcom[:, 1],
             "zmp_margin_mm": margin, "n_support": (out_con == 1).sum(1),
+            "shoulder_height_mm": sho[:, 2], "rearing": rearing(sho[:, 2], fps, b["rear_height_mm"] * bk,
+                                                                b["rear_down_mm"] * bk, b["rear_min_s"]),
             # 122lf: the body's velocity along and across its heading, how fast it turns, and when
             "v_fwd_mm_s": v_fwd, "v_lat_mm_s": v_lat, "yaw_rate_deg_s": yaw_mid,
             "heading_ok": level_mid, "turning": turning, "sidestep": sidestep}
@@ -1065,6 +1123,9 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
         f"{w:g} {s}" for s, w in LIMB_DRIVE[L].items()) for L in ("H", "F"))
     summ["turning"] = round(float(turning[valid].mean()), 3) if valid.any() else None
     summ["sidestep"] = round(float(sidestep[valid].mean()), 3) if valid.any() else None
+    rears = rear_table(fdf, fps)                              # 122mx
+    summ["rears"], summ["rearing"] = len(rears), round(float(fdf.rearing[valid].mean()), 3) if valid.any() else None
+    summ["rear_s_median"] = _r(rears.duration_s.median()) if len(rears) else None
     summ["replaced_mm"] = _r(np.median(moved)) if moved else None
     for i, p in enumerate(PAWS):                              # 122lo
         summ[f"{p}_seen"] = round(float((obs_state[valid, i] >= 0).mean()), 3) if valid.any() else 0.0
@@ -1195,7 +1256,8 @@ def gait_from_pose3d(path, *, fps: float | None = None, **kw) -> GaitResult:
 
 
 def write_gait(res: GaitResult, out, meta: dict | None = None):
-    """``<video>_gait.parquet`` (per frame; summary in the metadata) and ``<video>_steps.csv``."""
+    """``<video>_gait.parquet`` (per frame; summary in the metadata), ``<video>_steps.csv`` and, a row per
+    rear, ``<video>_rears.csv`` (122mx)."""
     import json
     from pathlib import Path
 
@@ -1211,6 +1273,8 @@ def write_gait(res: GaitResult, out, meta: dict | None = None):
     stem = out.name[:-len("_gait.parquet")] if out.name.endswith("_gait.parquet") else out.stem
     steps = out.with_name(stem + "_steps.csv")
     res.steps.to_csv(steps, index=False)
+    if "rearing" in res.frames:
+        rear_table(res.frames, float(res.summary.get("fps") or 30.0)).to_csv(out.with_name(stem + "_rears.csv"), index=False)
     return out, steps
 
 

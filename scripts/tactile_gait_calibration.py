@@ -28,6 +28,7 @@ Stages (each skips what is already done, unless ``--overwrite``)
    swing range, the speeds the laws hold over, base of support and how far ahead of the girdles the
    paws land, fore and hind, and the interlimb phases. Written as ``tactile_gait_bounds.json``
    (``mufasa-pose3d gait --bounds-file``, :func:`mufasa.pose3d.gait.load_bounds`).
+   And how far ahead of the model's centre of mass the plates have the weight, at rest and walking (122mx).
    And the **stride clock** (122mv, :mod:`mufasa.pose3d.stride_clock`): the walking touch-downs teach it to
    read each limb pair's place in the stride from the body's sway. Written as ``stride_clock.json``
    (``mufasa-pose3d gait --stride-clock``).
@@ -207,6 +208,82 @@ def run_gait(pose3d, out, mass_g: float, bounds: dict, fps: float = 30.0, clock=
                            clock=clock)
     write_gait(res, out, {"pose3d": str(pose3d)})
     return res.summary
+
+
+def plate_pressure(tactile, floor_H, camera, cam_t: np.ndarray, half_s: float = 0.05) -> pd.DataFrame:
+    """The plates' centre of pressure per video frame (``cx``, ``cy``: mm on the floor in the camera's world;
+    ``col``, ``row``: taxels), over ± ``half_s``, each taxel weighted by its reading above the threshold;
+    ``gap``: how much of that time a board sent nothing (122mx)."""
+    df, meta = TP.load_tactile(tactile)
+    rw = TP.Runway(df, meta)
+    v = rw.val - float(meta.get("threshold", 700))
+    add = lambda q: np.r_[0.0, np.cumsum(q)]  # noqa: E731
+    W, X, Y = add(v), add(v * (rw.flat % TP.COLS)), add(v * (rw.flat // TP.COLS))
+    a = np.clip(((cam_t - half_s) / rw.dt).astype(int), 0, rw.n_bins - 1)
+    z = np.clip(((cam_t + half_s) / rw.dt).astype(int) + 1, a + 1, rw.n_bins)
+    i, j = rw.starts[a], rw.starts[z]
+    w = W[j] - W[i]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        q = np.c_[(X[j] - X[i]) / w, (Y[j] - Y[i]) / w]
+    xy = camera.point_at_height(TP.apply_h(np.asarray(floor_H, float), np.nan_to_num(q)), np.zeros(len(w)))[:, :2]
+    xy[~(w > 0)] = np.nan
+    g = add(rw.gap.mean(1))
+    return pd.DataFrame({"cx": xy[:, 0], "cy": xy[:, 1], "col": q[:, 0], "row": q[:, 1], "gap": (g[z] - g[a]) / (z - a)})
+
+
+def load_offsets(gait_frames: pd.DataFrame, plates: pd.DataFrame) -> pd.DataFrame:
+    """Per usable frame (the whole rat on the plates, both hind paws' boards sending): how far the plates have
+    the weight ahead of the model's (``ahead_mm`` along hips → shoulders, ``share`` of that distance), and
+    ``what`` the rat does: "walk" (> 100 mm/s), "rest" (< 15 mm/s, shoulders low), "up" (rearing), "slow".
+    At rest the plates miss a lightly set fore paw; its load is small (122mx)."""
+    from mufasa.pose3d.gait import BOUNDS, rearing
+    if "rearing" not in gait_frames:                         # a gait file from before 122mx
+        z = (gait_frames.LF_girdle_z + gait_frames.RF_girdle_z) / 2
+        gait_frames = gait_frames.assign(shoulder_height_mm=z, rearing=rearing(
+            z, 30.0, BOUNDS["rear_height_mm"], BOUNDS["rear_down_mm"], BOUNDS["rear_min_s"]))
+    n = min(len(gait_frames), len(plates))
+    g, c = gait_frames.iloc[:n], plates.iloc[:n].reset_index(drop=True)
+    m = lambda L: np.c_[(g[f"L{L}_girdle_x"] + g[f"R{L}_girdle_x"]) / 2, (g[f"L{L}_girdle_y"] + g[f"R{L}_girdle_y"]) / 2]  # noqa: E731
+    d = m("F") - m("H")
+    ln = np.linalg.norm(d, axis=1)
+    e = c[["cx", "cy"]].to_numpy() - g[["zmp_x", "zmp_y"]].to_numpy(float)
+    ahead = (e * d).sum(1) / np.maximum(ln, 1e-6)
+    v, z = g.speed_mm_s.to_numpy(float), g.shoulder_height_mm.to_numpy(float)
+    what = np.select([g.rearing.to_numpy(bool), v > 100, (v < 15) & (z < 65)], ["up", "walk", "rest"], "slow")
+    ok = (c.col.between(20, TP.COLS - 21) & c.row.between(6, TP.ROWS - 7) & (c.gap < 0.05)).to_numpy() \
+        & (np.linalg.norm(e, axis=1) < 130) & (ln > 40)
+    return pd.DataFrame({"frame": g.frame.to_numpy(), "ahead_mm": ahead, "share": ahead / np.maximum(ln, 1e-6),
+                         "what": what})[ok]
+
+
+def _load_job(kw):
+    try:
+        from mufasa.pose3d.camera import Camera
+        from mufasa.pose3d.gait import read_gait
+        info = TP.read_paws(kw["paws"])[1]
+        p = plate_pressure(kw["tactile"], info["floor"]["H"], Camera.load(kw["camera_file"]),
+                           _cam_t(kw["tactile"], kw["camera"]))
+        out = []
+        for which, f in kw["gaits"].items():
+            o = load_offsets(read_gait(f)[0], p)
+            out.append(o.assign(session=kw["session"], bounds=which, split=kw["split"]))
+        return pd.concat(out, ignore_index=True)
+    except Exception as e:  # noqa: BLE001 - one session's failure is reported, the rest go on
+        return f"{kw['session']}: {type(e).__name__}: {e}"
+
+
+def fit_load(o: pd.DataFrame, min_frames: int = 20) -> tuple[dict, dict]:
+    """The load's shift ahead of the centre of mass, at rest and walking: the median over the sessions'
+    medians (122mx)."""
+    b, info = {}, {}
+    for what, key in (("rest", "load_ahead_still"), ("walk", "load_ahead_walk")):
+        q = o[o.what == what].groupby("session").share.agg(["size", "median"])
+        q = q[q["size"] >= min_frames]
+        if len(q):
+            b[key] = round(float(np.clip(q["median"].median(), 0, 0.6)), 3)
+            info[key] = {"sessions": len(q), "frames": int(q["size"].sum()),
+                         "iqr": [round(float(x), 3) for x in np.percentile(q["median"], [25, 75])]}
+    return b, info
 
 
 def fit_clock(m: pd.DataFrame, pose3d, stride, fps: float = 30.0, walk_mm_s: float = 100.0):
@@ -814,6 +891,19 @@ def main(argv=None) -> int:
         save()
         print(f"gait ({which}): {(S[col] == 'ok').sum()}/{len(S)}")
 
+    def load_stage(which: dict, split: str | None = None) -> pd.DataFrame:
+        jobs = [dict(session=r.session, paws=r.paws, tactile=r.tactile, camera=r.camera, camera_file=r.camera_file,
+                     split=r.split, gaits={k: str(gpath(r.session, k)) for k in which if gpath(r.session, k).exists()})
+                for _, r in S[S.default_status == "ok"].iterrows() if split in (None, r.split)]
+        parts = []
+        with ProcessPoolExecutor(max(1, a.jobs)) as ex:
+            for res in ex.map(_load_job, [j for j in jobs if j["gaits"]]):
+                if isinstance(res, str):
+                    print(f"load: {res}", file=sys.stderr)
+                elif len(res):
+                    parts.append(res)
+        return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+
     # 3. gait, default bounds --------------------------------------------------------------- #
     if "gait" in stages:
         gait_stage("default", dict(BOUNDS))
@@ -840,6 +930,12 @@ def main(argv=None) -> int:
         M = pd.read_parquet(mpath)
         tr = M[M.split == "train"]
         fitted, info = fit_bounds(tr)
+        off = load_stage({"default": "default"}, "train")
+        if len(off):
+            lb, li = fit_load(off)
+            fitted.update(lb)
+            info["load"] = li
+            print(f"load ahead of the centre of mass: {lb} ({li})")
         _write_bounds(bpath, fitted, info, sorted(tr.session.unique()))
         fig_laws(out / "fit_laws.png", tr, fitted)
         fig_offsets(out / "fit_offsets.png", tr, fitted)
@@ -886,6 +982,9 @@ def main(argv=None) -> int:
         per = pd.DataFrame([{"session": s, "bounds": b, "split": sp_, **summarise(g)}
                             for (s, b, sp_), g in SC.groupby(["session", "bounds", "split"])])
         per.to_csv(out / "scores_sessions.csv", index=False)
+        LO = load_stage(dict.fromkeys(("default", "fitted", "sway")))
+        if len(LO):
+            LO.to_parquet(out / "scores_load.parquet", index=False)
         fig_scores(out / "scores.png", SC)
         print("scores:")
         for (b, sp_), g in SC.groupby(["bounds", "split"]):
@@ -959,6 +1058,16 @@ def write_report(out: Path, S: pd.DataFrame, a) -> None:
             L.append(f"| {b_} | {bool(mv)} | {s['footfalls']} | {s['down']:.0%} | {pct(s['down_chance'])} | {s['median_err_mm']} | "
                      f"{s['nearest_right']:.0%} |")
         L += ["", "![scores](scores.png)", ""]
+        lf = out / "scores_load.parquet"
+        if lf.exists():
+            q = pd.read_parquet(lf)
+            q = q[q.split == "test"].groupby(["what", "bounds"]).ahead_mm.agg(
+                ["size", "median", lambda x: x.abs().median()])
+            L += ["## Load (held out)", "", "How far the plates' centre of pressure is ahead (+) of the model's, along "
+                  "hips to shoulders. At rest the plates often miss a lightly set fore paw.", "",
+                  "| | bounds | frames | median (mm) | median size (mm) |", "|---|---|---|---|---|"]
+            L += [f"| {w} | {b_} | {int(r.iloc[0])} | {r.iloc[1]:+.1f} | {r.iloc[2]:.1f} |" for (w, b_), r in q.iterrows()]
+            L += [""]
         if sp.exists():
             per = pd.read_csv(sp)
             best = "sway" if (per.bounds == "sway").any() else "fitted"

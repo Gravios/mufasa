@@ -1023,3 +1023,15 @@ proposes the frames with the most doubtful paws in a FreeDLC project. `estimate_
 `body_model_refine.py --project` read labels made on runway videos, and write their proposals for them, through the
 same warp (the video's `.runway.toml`). With a camera video and a runway video of one session in a project, the one
 with labels is used, the runway video if both or neither have them.
+
+**Where the weight is** (patch 122mx): on TactileArena's plates the centre of pressure lies ahead of the model's centre
+of mass: about 8 % of the hips-to-shoulders distance at rest, 27 % in a walking rat, none when it is up. `load_ahead_still`
+and `load_ahead_walk` (0 by default; `tactile_gait_calibration.py` fits them) move the load that far forward, growing
+with speed up to `load_walk_mm_s` and fading as the shoulders rise. They change the loads, forces and `zmp_*` columns
+only, not the steps. The plates miss some lightly set paws of a resting rat, mostly fore, so the loads at rest are the
+least certain.
+
+**Rearing** (patch 122mx): the gait file has `shoulder_height_mm` and `rearing`, and `<video>_rears.csv` a row per rear:
+start, end, duration, peak height and when, where the hips were, how far they moved. A rear is the shoulders above
+`rear_height_mm` (80), until they are below `rear_down_mm` (65); ups and downs under `rear_min_s` (0.3 s) are not counted.
+The heights scale with `--gait-scale`.
