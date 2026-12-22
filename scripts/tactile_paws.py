@@ -1395,7 +1395,7 @@ def main(argv=None) -> int:
     for t in a.tracking:
         p = Path(t)
         files += sorted(p.rglob("*.fdlc.parquet")) if p.is_dir() else [p]
-    files = [f for f in files if not f.name.endswith((".paws.fdlc.parquet", ".testes.fdlc.parquet"))]
+    files = [f for f in files if not f.name.endswith((".paws.fdlc.parquet", ".testes.fdlc.parquet", ".runway.fdlc.parquet"))]
     if not files:
         print("no tracking files found", file=sys.stderr)
         return 2

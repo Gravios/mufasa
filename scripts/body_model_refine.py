@@ -102,13 +102,47 @@ def read_long(path) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
-def read_labels(path, scale: float = 1.0) -> pd.DataFrame:
+def map_px(xy, space) -> np.ndarray:
+    """Points (N, 2) by ``space``: a scale, or a 3 × 3 homography."""
+    xy = np.asarray(xy, float).reshape(-1, 2)
+    if np.ndim(space) == 0:
+        return xy * float(space)
+    q = np.c_[xy, np.ones(len(xy))] @ np.asarray(space, float).T
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(q[:, 2:] > 0, q[:, :2] / q[:, 2:], np.nan)
+
+
+def inverse(space):
+    return 1.0 / float(space) if np.ndim(space) == 0 else np.linalg.inv(np.asarray(space, float))
+
+
+def runway_space(toml, track_width: int = 640, video_width: int = 1920) -> np.ndarray:
+    """3 × 3: the tracking's pixels → the runway video's, from its ``.runway.toml`` (122mw). ``video_width``:
+    the camera video's it was made from."""
+    M = np.asarray(tomllib.loads(Path(toml).read_text())["output_to_video"], float)       # runway px → camera px
+    k = video_width / track_width
+    A = np.linalg.inv(M) @ np.diag([k, k, 1.0])
+    c = A @ np.array([track_width / 2, track_width * 9 / 32, 1.0])        # positive in front of the camera
+    return A / np.sign(c[2])
+
+
+def video_space(v: dict, track_width: int = 640):
+    """The tracking's pixels → a registered video's (:func:`project_videos`): a scale for a camera video, a
+    homography for a ``.runway.mp4`` (122mw)."""
+    if v.get("runway"):
+        return runway_space(v["runway"], track_width)
+    return (v["width"] or track_width) / track_width
+
+
+def read_labels(path, scale=1.0) -> pd.DataFrame:
     """A FreeDLC video's ``labels.parquet`` (image, individual, bodypart, x, y) → frame, bodypart, x, y
-    in the tracking's pixels (× ``scale``); unplaced markers dropped."""
+    in the tracking's pixels (by ``scale``: a number or a homography, :func:`map_px`); unplaced markers
+    dropped."""
     d = pd.read_parquet(path)
     d = d[np.isfinite(d.x) & np.isfinite(d.y)].copy()
     d["frame"] = [int(FRAME_RE.findall(Path(str(i)).stem)[-1]) for i in d.image]
-    d["x"], d["y"] = d.x * scale, d.y * scale
+    q = map_px(d[["x", "y"]].to_numpy(float), scale)
+    d["x"], d["y"] = q[:, 0], q[:, 1]
     return d[["frame", "bodypart", "x", "y"]]
 
 
@@ -175,13 +209,13 @@ def frame_list(frames) -> str:
 # ---------------------------------------------------------------------------------------------
 # a round
 # ---------------------------------------------------------------------------------------------
-def refine_session(pose, camera, out, *, stem=None, labels=None, label_scale: float = 1.0, mass_g=None,
+def refine_session(pose, camera, out, *, stem=None, labels=None, label_scale=1.0, mass_g=None,
                    round_: int = 1, threshold_mm: float = 10.0, relative: float = 2.5, n_new: int = 20, fps: float = 30.0,
-                   video_id: str | None = None, video_scale: float = 1.0, project=None, method: str = "smooth",
+                   video_id: str | None = None, video_scale=1.0, project=None, method: str = "smooth",
                    progress=None) -> dict:
     """One round for one session (see the module's help). ``label_scale``: labels' pixels → the
     tracking's; ``video_scale``: the tracking's → the video's registered pixels (for the proposals);
-    ``method``: the body by ``smooth`` (windowed fit) or ``sweeps`` (forwards and backwards with its
+    each a number or a homography (a runway video, 122mw); ``method``: the body by ``smooth`` (windowed fit) or ``sweeps`` (forwards and backwards with its
     momentum, :mod:`mufasa.biomech.sweeps`)."""
     from mufasa.biomech.smoother import smooth_pose3d
     from mufasa.biomech.sweeps import sweep_pose3d
@@ -269,8 +303,9 @@ def refine_session(pose, camera, out, *, stem=None, labels=None, label_scale: fl
                 if b is None:
                     continue
                 x, y = (proj[k][i] if b else xy[i])
+                x, y = map_px([[x, y]], video_scale)[0]
                 if np.isfinite(x) and np.isfinite(y):
-                    recs.append((i, "single", k, x * video_scale, y * video_scale, 1.0 if not b else 0.9))
+                    recs.append((i, "single", k, x, y, 1.0 if not b else 0.9))
         return pd.DataFrame(recs, columns=["frame", "individual", "bodypart", "x", "y", "likelihood"])
     bad_set = {(int(r.frame), r.marker) for r in rv.itertuples()}
     rev_frames = sorted(int(f) for f in rv.loc[rv.labelled.astype(bool), "frame"].unique())   # (none: an empty table)
@@ -290,7 +325,7 @@ def refine_session(pose, camera, out, *, stem=None, labels=None, label_scale: fl
         ok = np.isfinite(proj[k]).all(1)
         bw.loc[ok, f"{k}_x"], bw.loc[ok, f"{k}_y"] = proj[k][ok, 0], proj[k][ok, 1]
     bl = to_long(bw, names)
-    bl["x"], bl["y"] = bl.x * video_scale, bl.y * video_scale
+    bl[["x", "y"]] = map_px(bl[["x", "y"]].to_numpy(float), video_scale)
     bl.to_parquet(f"{base}.body.fdlc.parquet", index=False)
     # the summary and the figure
     per = {k: {"tracked_median_px": round(float(np.nanmedian(dist[k][~is_lab])), 2) if (~is_lab).any() else None,
@@ -365,7 +400,8 @@ def _job(kw):
 # ---------------------------------------------------------------------------------------------
 def project_videos(project) -> list[dict]:
     """The project's registered videos (``sources/videos/<kind>/*.toml``): id, kind, width, the
-    session (the source file's name up to its first dot), its labels if any."""
+    session (the source file's name up to its first dot), its labels if any, and for a ``.runway.mp4``
+    (``tactile_runway_video.py``) its ``.runway.toml`` beside it (122mw)."""
     project = Path(project)
     out = []
     for kind in ("original", "processed"):
@@ -373,13 +409,31 @@ def project_videos(project) -> list[dict]:
             v = tomllib.loads(t.read_text())
             src = Path(v.get("source_path", t.name))
             lab = project / "sources" / "annotations" / v["video_id"] / "labels.parquet"
+            side = None
+            if src.name.endswith(".runway.mp4"):
+                side = src.with_suffix(".toml")
+                if not side.exists():
+                    raise FileNotFoundError(f"{side}: the runway video's mapping is not beside it")
             out.append({"video_id": v["video_id"], "kind": kind, "width": v.get("width"),
-                        "session": src.name.split(".")[0], "labels": lab if lab.exists() else None})
+                        "session": src.name.split(".")[0], "labels": lab if lab.exists() else None,
+                        "runway": side})
     return out
 
 
+def one_per_session(videos: list[dict]) -> list[dict]:
+    """One video per session: with labels before without, a runway video before a camera's (122mw)."""
+    best: dict[str, dict] = {}
+    for v in videos:
+        b = best.get(v["session"])
+        rank = lambda q: (q["labels"] is not None, q.get("runway") is not None)  # noqa: E731
+        if b is None or rank(v) > rank(b):
+            best[v["session"]] = v
+    return list(best.values())
+
+
 def find_tracking(root, stem: str):
-    hits = sorted(h for h in Path(root).rglob(f"{stem}.cam*.fdlc.parquet") if ".paws." not in h.name and ".testes." not in h.name)
+    hits = sorted(h for h in Path(root).rglob(f"{stem}.cam*.fdlc.parquet") if ".paws." not in h.name and ".testes." not in h.name
+                  and ".runway." not in h.name)
     return next((h for h in hits if "-triplet" in h.name), hits[0] if hits else None)
 
 
@@ -419,16 +473,16 @@ def main(argv=None) -> int:
         if not (a.tracking_root and a.cameras):
             ap.error("--project needs --tracking-root and --cameras")
         import tactile_paws as TP
-        for v in project_videos(a.project):
+        for v in one_per_session(project_videos(a.project)):
             stem = v["session"]
             trk = find_tracking(a.tracking_root, stem)
             camf = Path(a.cameras) / f"{stem}.camera.toml"
             if trk is None or not camf.exists():
                 results.append({"ok": False, "session": stem, "error": "no tracking" if trk is None else "no camera"})
                 continue
-            vs = (v["width"] or a.track_width) / a.track_width
+            vs = video_space(v, a.track_width)
             mass = TP.body_weight(a.mass, stem.split("-")[-3], stem.split("-")[-2]) if a.mass else None
-            jobs.append(dict(pose=trk, camera=camf, out=out, stem=stem, labels=v["labels"], label_scale=1 / vs,
+            jobs.append(dict(pose=trk, camera=camf, out=out, stem=stem, labels=v["labels"], label_scale=inverse(vs),
                              mass_g=mass if mass and np.isfinite(mass) else None, round_=a.round,
                              threshold_mm=a.threshold_mm, relative=a.relative, n_new=a.new, fps=a.fps, method=a.method,
                              video_id=v["video_id"],

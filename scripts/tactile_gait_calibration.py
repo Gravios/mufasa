@@ -109,7 +109,8 @@ def find_sessions(roots, selection=None, tracking_root=None, tactile_root=None) 
             continue
         trk, tac = Path(info["tracking"]), Path(info["tactile"])
         if not trk.is_file() and tracking_root:
-            hits = sorted(h for h in Path(tracking_root).rglob(f"{stem}.cam{cam}*.fdlc.parquet") if ".paws." not in h.name and ".testes." not in h.name)
+            hits = sorted(h for h in Path(tracking_root).rglob(f"{stem}.cam{cam}*.fdlc.parquet") if ".paws." not in h.name and ".testes." not in h.name
+                          and ".runway." not in h.name)
             trk = next((h for h in hits if "-triplet" in h.name), hits[0] if hits else trk)
         if not tac.is_file() and tactile_root:
             tac = TP.find_partner(tactile_root, stem, ".*tactile-grid.parquet") or tac

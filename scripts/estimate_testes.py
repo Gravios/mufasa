@@ -115,8 +115,8 @@ def main(argv=None) -> int:
         return 2
     videos = {}
     if a.project:
-        from body_model_refine import project_videos, read_labels
-        for v in project_videos(a.project):
+        from body_model_refine import inverse, map_px, one_per_session, project_videos, read_labels, video_space
+        for v in one_per_session(project_videos(a.project)):
             videos[v["session"]] = v
     # 1. the labels: each labelled testes' offsets
     geo, offs = {}, []
@@ -125,8 +125,8 @@ def main(argv=None) -> int:
         geo[stem] = (w, frame_axes(w, a.hip_left, a.hip_right, a.tail))
         v = videos.get(stem)
         if v and v["labels"] is not None:
-            vs = (v["width"] or a.track_width) / a.track_width
-            lab = read_labels(v["labels"], 1 / vs)
+            vs = video_space(v, a.track_width)
+            lab = read_labels(v["labels"], inverse(vs))
             te = lab[lab.bodypart == NAME]
             te = te[te.frame < len(w)]
             if len(te):
@@ -164,15 +164,16 @@ def main(argv=None) -> int:
         n_prop = 0
         v = videos.get(stem)
         if v and v["labels"] is not None:
-            vs = (v["width"] or a.track_width) / a.track_width
-            lab = read_labels(v["labels"], 1 / vs)
+            vs = video_space(v, a.track_width)
+            lab = read_labels(v["labels"], inverse(vs))
             have = set(lab[lab.bodypart == NAME].frame)
             fr = sorted(set(lab.frame) - have)
             fr = [x for x in fr if x < len(est) and ok[x]]
             if fr:
                 pp = Path(a.out or f.parent) / f"{stem}.{NAME}.propose.fdlc.parquet"
-                pd.DataFrame({"frame": fr, "individual": "single", "bodypart": NAME, "x": est[fr, 0] * vs,
-                              "y": est[fr, 1] * vs, "likelihood": 0.5}).to_parquet(pp, index=False)
+                q = map_px(est[fr], vs)
+                pd.DataFrame({"frame": fr, "individual": "single", "bodypart": NAME, "x": q[:, 0],
+                              "y": q[:, 1], "likelihood": 0.5}).to_parquet(pp, index=False)
                 from body_model_refine import frame_list
                 cmds.append(f"fdlc import labels {pp} -p {a.project} --video-id {v['video_id']} "
                             f"--frames {frame_list(fr)} --propose")

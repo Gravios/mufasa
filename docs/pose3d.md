@@ -1016,3 +1016,10 @@ from it (`scripts/build_virtual_rodent_limits.py`). See
   above each other from overhead; a few pixels of label noise can still
   bend the back backwards in some frames.
 * The camera height must be measured (or solved with a checkerboard).
+
+**Correcting the paws on the runway video** (patch 122mw): `scripts/tactile_runway_labels.py` takes the body's, the
+testes' and the paws' markers through the runway video's own warp, so all 20 lie on it beside the pressure, and
+proposes the frames with the most doubtful paws in a FreeDLC project. `estimate_testes.py --project` and
+`body_model_refine.py --project` read labels made on runway videos, and write their proposals for them, through the
+same warp (the video's `.runway.toml`). With a camera video and a runway video of one session in a project, the one
+with labels is used, the runway video if both or neither have them.

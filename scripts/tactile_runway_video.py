@@ -52,6 +52,7 @@ Usage
 
 To label on it with FreeDLC / napari-freedlc, register the ``.runway.mp4`` in a project whose
 markers are the paws (``paw_LF paw_RF paw_LH paw_RH``) and extract the frames to label.
+``tactile_runway_labels.py`` puts the body's, the testes' and the paws' markers on it (122mw).
 """
 from __future__ import annotations
 
