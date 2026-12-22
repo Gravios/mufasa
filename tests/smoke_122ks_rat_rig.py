@@ -51,16 +51,16 @@ def main() -> int:
         td = Path(td)
         path = export_rodent_rig(td / "rat.rig.npz", say=lambda s: None)
         rig = BF.Rig(path)
-        check("virtual rodent exported without Blender: 63 bones, parents first, rooted at the pelvis",
-              len(rig.names) == 63 and rig.names[0] == "Pelvis" and rig.parent[0] == -1
+        check("virtual rodent exported without Blender: 66 bones, parents first, rooted at the pelvis",
+              len(rig.names) == 66 and rig.names[0] == "Pelvis" and rig.parent[0] == -1
               and all(rig.parent[i] < i for i in range(1, rig.B)))
         V = rig.V
         nose = int(V[:, 1].argmin())
         check(f"HBP conventions: facing -y (nose at y {V[nose, 1]:.0f} mm), floor at z 0, mm",
               V[nose, 1] < -100 and abs(V[:, 2].min()) < 1e-6 and 250 < np.ptp(V[:, 1]) < 400)
-        check("profile: its own name, spine regions (6 lumbar, 7 neck, no thoracic), limits, label positions",
+        check("profile: its own name, spine regions (6 lumbar, 7 neck, 3 thoracic), limits, label positions",
               rig.profile["name"].startswith("virtual rodent") and len(rig.groups["lum"]) == 6
-              and len(rig.groups["cer"]) == 7 and rig.groups["tho"] == [] and rig.posture == [tuple(p) for p in POSTURE]
+              and len(rig.groups["cer"]) == 7 and rig.groups["tho"] == ["Spine7", "Spine8", "Spine9"] and rig.posture == [tuple(p) for p in POSTURE]
               and "virtual rodent" in rig.limits["lumbar (Spine1-6)"] and "head_back" in rig.profile["markers"])
         check(f"fitting mesh decimated ({len(rig.Vd)} of {len(V)} vertices), weights normalised",
               len(rig.Vd) < len(V) / 2 and np.allclose(rig.Wd.sum(1), 1, atol=1e-5))
@@ -82,8 +82,9 @@ def main() -> int:
         pz = [(G[i] @ np.r_[rig.heads[i], 1])[2] - rig.heads[i][2] for i in paws]
         check(f"rearing turns about the hind paws (paw height change {max(map(abs, pz)):.1f} mm; nose up to "
               f"{nose_z(rear=45):.0f} mm)", max(map(abs, pz)) < 6 and nose_z(rear=45) > 150)
-        same = rig.skinning_matrices(BF.neutral(tho_yaw=5, tho_pitch=5))
-        check("the thorax is rigid (thoracic bend has no effect)", np.allclose(same, G0))
+        bent = rig.skinning_matrices(BF.neutral(tho_pitch=10))
+        check("the thorax bends (122my): the head's end turns 30°, the pelvis's stays", np.allclose(bent[rig.ix["Spine6"]], G0[rig.ix["Spine6"]])
+              and abs(np.degrees(np.arccos((np.trace(bent[rig.ix["Spine9"]][:3, :3]) - 1) / 2)) - 30) < 0.5)
         mk = BF.Markers.build(rig, None)
         P = mk.positions(rig, G0)
         check("labels where the model puts them: nose in front, back labels on top, tail behind",

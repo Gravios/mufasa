@@ -128,7 +128,7 @@ def main() -> int:
         rows.append(row)
     pd.DataFrame(rows).to_parquet(tmp / "syn_3d.parquet", index=False)
     pose = load_pose3d(tmp / "syn_3d.parquet")
-    pr = SM.load_model("virtual_rodent", pose)
+    pr = SM.load_model("virtual_rodent", pose, own_labels=False)
     check(f"rig: size from the markers {pr.size:.3f} (true {SIZE}); {len(pr.names)} shared markers",
           abs(pr.size - SIZE) < 0.04 * SIZE and len(pr.names) == 15 and pr.name == "virtual rodent")
     pr.size = SIZE
@@ -192,7 +192,7 @@ def main() -> int:
     check("a hidden model is not drawn", int((np.abs(shot() - plain).sum(2) > 30).sum()) == 0)
     pr.look.visible = True
     pr.look.style = "solid"
-    lazy = SM.load_model("virtual_rodent", pose)
+    lazy = SM.load_model("virtual_rodent", pose, own_labels=False)
     vol.models = [lazy]
     vol.sync_fit = False
     shot()

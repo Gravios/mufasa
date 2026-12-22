@@ -33,16 +33,18 @@ bones of each region:
   joints −23…+35°, two bend joints ±35°;
 * head (atlas): up/down −45…+5°; sideways ±30° (assumed);
 * tail (29 joints; the first fixed): ±8° per joint (the model allows ±15°);
-* no thoracic bend (the model's thorax is rigid);
+* thoracic (3 joints, patch 122my): the model's thorax is one body; here it is four bones along the spine
+  (``Spine6``–``Spine9``), sideways ±8°, up/down ±25° each, so the back curls over the ribs as a rat's
+  does when it sits hunched or rears;
 * ``widen`` 0…0.5 per frame (patch 122kt): the trunk up to 1.5× wider
   (see :func:`widen`), for a rat curled up or sitting;
 * ``stretch`` (patch 122lg; :data:`STRETCH`): the spine and neck longer
   or shorter, each lumbar and cervical joint and the atlas slid along its
-  bone from its parent's. The model's thorax is one rigid body and its
+  bone from its parent's. The model's thorax was one rigid body and its
   bones keep their lengths, so bending alone leaves the back's length
   nearly fixed, while a rat's nose-to-tail-base distance changes a lot
   between hunched and stretched (on K7 the back's path from head to tail
-  base spans 1.8×). Stretch stands in for what the rigid thorax, the
+  base spans 1.8×). Stretch stands in for what the then rigid thorax, the
   scapulae sliding and the neck's curve straightening do.
 
 The labels sit where :mod:`mufasa.pose3d.rodent_model` puts them (dorsal
@@ -66,27 +68,28 @@ NECK = ["vertebra_cervical_5", "vertebra_cervical_4", "vertebra_cervical_3", "ve
         "vertebra_cervical_1", "vertebra_axis", "vertebra_atlant"]                          # Neck1..7
 
 STRETCH = (-0.3, 0.4)    # 122lg: the spine's joints 30 % closer … 40 % further apart
-POSTURE = [("rear", -10, 60), ("roll", -15, 15),
-           ("lum_yaw", -10, 10), ("cer_yaw", -10, 10), ("head_yaw", -30, 30),
-           ("lum_pitch", -15, 15), ("cer_pitch", -10, 15), ("head_pitch", -45, 5),
+THORAX = ["Spine6", "Spine7", "Spine8", "Spine9"]          # 122my: the thorax's bones, tail end to neck
+POSTURE = [("rear", -10, 85), ("roll", -15, 15),
+           ("lum_yaw", -10, 10), ("tho_yaw", -8, 8), ("cer_yaw", -10, 10), ("head_yaw", -30, 30),
+           ("lum_pitch", -15, 15), ("tho_pitch", -25, 25), ("cer_pitch", -10, 15), ("head_pitch", -45, 5),
            ("tail_yaw_p", -8, 8), ("tail_yaw_d", -8, 8), ("tail_pitch", -8, 8),
            ("widen", 0, 0.5), ("stretch", *STRETCH)]
-STRETCH_BONES = [f"Spine{i}" for i in range(1, 7)] + [f"Neck{i}" for i in range(1, 8)] + ["Head"]
+STRETCH_BONES = [f"Spine{i}" for i in range(1, 10)] + [f"Neck{i}" for i in range(1, 8)] + ["Head"]
 LIMITS = {
     "lumbar (Spine1-6)": "sideways ±10°, up/down ±15° per joint (virtual rodent: two bend joints ±30°, two "
-                         "extension joints -30…45°, + flexing; extension past the model's for its rigid thorax)",
-    "thoracic": "rigid (virtual rodent)",
+                         "extension joints -30…45°, + flexing; extension past the model's)",
+    "thoracic (Spine7-9)": "sideways ±8°, up/down ±25° per joint (the virtual rodent's thorax is rigid; assumed)",
     "cervical (Neck1-7)": "sideways ±10°, up/down -10…15° per bone (virtual rodent: three extension joints "
                           "-23…35°, two bend joints ±35°)",
     "head": "up/down -45…5° (virtual rodent atlas joint), sideways ±30° (assumed)",
     "tail (Tail2-30)": "±8° each way per joint (virtual rodent: ±15°); Tail1 fixed",
-    "body": "rearing -10…60° and roll ±15° about the hind paws, which stay on the floor (assumed)",
+    "body": "rearing -10…85° and roll ±15° about the hind paws, which stay on the floor (assumed)",
     "floor": "no part below the floor",
     "limbs": "rest pose",
     "width": "the trunk up to 1.5x wider per frame (a rat curled up or sitting covers more floor), pulled "
              "weakly towards the model's width",
     "length": "the spine and neck 30 % shorter … 40 % longer per frame (hunched … stretched; the model's "
-              "thorax is rigid and its bones keep their lengths), pulled weakly towards the model's length",
+              "bones keep their lengths), pulled weakly towards the length that fits the rat's back",
 }
 
 
@@ -104,7 +107,7 @@ STANCE = {"hip_supinate": -36.6, "hip_abduct": -13.6, "hip_extend": -46.1, "knee
 # 122ky: the mouth closed. The skin was bound with the jaw open, wider than the joint's range
 # allows closing (−17°); at −40° the lower lip meets the upper one (−45° passes inside it).
 JAW_CLOSED_DEG = -40.0
-RIG_VERSION = 3          # 2: mouth closed; 3: stretch, lumbar flexion (the built-in rig is rebuilt on a change)
+RIG_VERSION = 4          # 4: a thorax that bends; 2: mouth closed; 3: stretch, lumbar flexion (the built-in rig is rebuilt on a change)
 
 
 def stance_qpos(model, stance=STANCE, jaw_deg: float | None = JAW_CLOSED_DEG):
@@ -142,7 +145,13 @@ def _bones(model, q0=None):
         tail = lumbar_pivots[k + 1] if k + 1 < len(LUMBAR) else anchor(NECK[0])
         out.append((f"Spine{k + 1}", [body], prev, lumbar_pivots[k], tail))
         prev = f"Spine{k + 1}"
-    thorax = prev
+    # 122my: the thorax in four bones along its line, the skin shared out between them in export_rodent_rig
+    nm, body, par, a, z = out.pop()
+    cuts = [a + (z - a) * k / len(THORAX) for k in range(len(THORAX) + 1)]
+    for k, t in enumerate(THORAX):
+        out.append((t, body if k == 0 else [], par if k == 0 else THORAX[k - 1], cuts[k], cuts[k + 1]))
+    prev = THORAX[-1]
+    thorax = THORAX[-2]                                    # the shoulder blades lie over it
     for k, body in enumerate(NECK):
         tail = anchor(NECK[k + 1]) if k + 1 < len(NECK) else anchor("skull")
         out.append((f"Neck{k + 1}", [body], prev, anchor(body), tail))
@@ -206,7 +215,7 @@ def widen(V, W, names, heads, tails, girth: float):
         return V
     ix = {n: i for i, n in enumerate(names)}
     y_atlas = heads[ix["Head"]][1]
-    y_thorax = (heads[ix["Spine6"]][1] + tails[ix["Spine6"]][1]) / 2
+    y_thorax = (heads[ix[THORAX[0]]][1] + tails[ix[THORAX[-1]]][1]) / 2
     y_pelvis = tails[ix["Pelvis"]][1]                 # the last lumbar joint
     y_base = heads[ix["Pelvis"]][1]                   # the tail base
     knots = np.array([[y_atlas, 1.0], [y_thorax, girth], [y_pelvis, girth],
@@ -246,6 +255,13 @@ def export_rodent_rig(out, *, cell: float = 3.0, girth: float = 1.0, stance: boo
         for b in bodies:
             W[:, k] += model.weights[:, model.body_index[b]]
     W /= np.maximum(W.sum(1, keepdims=True), 1e-9)
+    # 122my: the thorax's skin blended along its bones (rig frame: −y towards the head)
+    k0 = [ix[t] for t in THORAX]
+    ys = tf(np.array([(bones[k][3] + bones[k][4]) / 2 for k in k0]))[:, 1]
+    at = np.interp(-V[:, 1], -ys, np.arange(len(k0)))
+    wt = W[:, k0[0]].copy()
+    for j, k in enumerate(k0):
+        W[:, k] = wt * np.clip(1 - np.abs(at - j), 0, 1)
     F = model.faces.copy()
     # outward normals: most faces of a closed skin should point away from its centroid
     tri = V[F]
@@ -275,11 +291,11 @@ def export_rodent_rig(out, *, cell: float = 3.0, girth: float = 1.0, stance: boo
             markers[n] = ["bone", names[body_bone[body]], tf(pt).tolist()]
     profile = {
         "name": "virtual rodent (rat)" if girth == 1 else f"virtual rodent (rat, girth {girth:g})",
-        "groups": {"lum": [f"Spine{i}" for i in range(1, 7)], "tho": [],
+        "groups": {"lum": [f"Spine{i}" for i in range(1, 7)], "tho": THORAX[1:],
                    "cer": [f"Neck{i}" for i in range(1, 8)],
                    "tail_p": [f"Tail{i}" for i in range(2, 14)], "tail_d": [f"Tail{i}" for i in range(14, 31)]},
         "head": "Head",
-        "trunk": ["Head"] + [f"Neck{i}" for i in range(7, 0, -1)] + [f"Spine{i}" for i in range(6, 0, -1)] + ["Pelvis"],
+        "trunk": ["Head"] + [f"Neck{i}" for i in range(7, 0, -1)] + [f"Spine{i}" for i in range(9, 0, -1)] + ["Pelvis"],
         "tail": [f"Tail{i}" for i in range(1, 31)],
         "tail_hidden": [f"Tail{i}" for i in range(4, 31)],
         "paws": ["BPhalange1.L", "BPhalange1.R", "BFoot.L", "BFoot.R"],

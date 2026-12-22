@@ -7,7 +7,7 @@ marker heights the body can have.
 
 * **the trunk** (the rig profile's ``trunk`` bones: pelvis, spine, neck, head) never goes below
   the floor. The fit gets one residual per *floor probe* — the lowest trunk vertex of each trunk
-  bone, and the ``n_low`` lowest trunk vertices, of the (decimated, drawn) mesh in the rest pose
+  bone, the muzzle's outline (122my), and the ``n_low`` lowest trunk vertices, of the (decimated, drawn) mesh in the rest pose
   — ``relu(FLOOR_Z_MM − z) / FLOOR_SIGMA_MM``: nothing while above the floor, steep below it.
   What is left after the solve is lifted out exactly (:func:`lift`, over every trunk vertex);
 * **the limbs and the tail rest on the floor**: the rig's legs cannot bend (they keep the tucked
@@ -31,6 +31,7 @@ from mufasa.pose3d.mono import FLOOR_Z_MM
 
 FLOOR_SIGMA_MM = 0.25         # a probe 0.25 mm under the floor costs as much as a marker 4 mm off
 N_LOW = 32
+BELLY_GIVE_MM = 12.0          # 122my: how far belly and chest flatten on the floor (× the rat's size)
 
 
 def trunk_vertices(rig) -> np.ndarray:
@@ -61,9 +62,22 @@ def floor_probes(rig, n_low: int = N_LOW) -> np.ndarray:
     for b in np.unique(owner):
         ix = np.flatnonzero(owner == b)
         pick.add(int(tv[ix[np.argmin(z[ix])]]))
+    head = getattr(rig, "ix", {}).get("Head", -1)                # 122my: the muzzle too, for a head bent down
+    ix = tv[owner == head]
+    for d in np.deg2rad([15, 30, 45, 60, 75, 90]) if len(ix) else ():
+        pick.add(int(ix[np.argmin(np.cos(d) * V[ix, 2] + np.sin(d) * V[ix, 1])]))        # head end at −y
     out = np.array(sorted(pick), dtype=int)
     rig._floor_probes = out
     return out
+
+
+def belly_give(rig, vertices) -> np.ndarray:
+    """122my: per vertex of the drawn mesh, how far below the floor the fit may put it (model mm): the belly
+    and chest of a rat lying low flatten (:func:`rest_on_floor` draws them so); neck and head do not."""
+    bones = [i for n, i in rig.ix.items() if n.startswith("Spine") or n == "Pelvis"]
+    if not str((getattr(rig, "profile", None) or {}).get("name", "")).count("virtual rodent"):
+        return np.zeros(len(np.atleast_1d(vertices)))
+    return BELLY_GIVE_MM * np.asarray(rig.Wd)[vertices][:, bones].sum(1)
 
 
 def floor_residual(z) -> np.ndarray:
@@ -105,5 +119,5 @@ def clip_targets(Y, lo, hi):
     return Y
 
 
-__all__ = ["FLOOR_SIGMA_MM", "N_LOW", "clip_targets", "floor_probes", "floor_residual", "lift", "rest_on_floor",
+__all__ = ["FLOOR_SIGMA_MM", "BELLY_GIVE_MM", "N_LOW", "belly_give", "clip_targets", "floor_probes", "floor_residual", "lift", "rest_on_floor",
            "target_z_range", "trunk_vertices"]

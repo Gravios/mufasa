@@ -98,6 +98,15 @@ lands on the 2-D labels.
    as one chain: heights stay near the Rat7M values, bends are pulled to
    the Rat7M hump for that head height, backward bends beyond the Rat7M
    95th percentile are penalised, the neck bends within the Rat7M range.
+   * **Rearing** (patch 122my; `mufasa.pose3d.rear_back`). With the shoulders
+     raised, the whole back, `back_V2` and `back_L6` too, is solved again as
+     one smooth curve: each stretch as long as in this rat with its shoulders
+     low (±10 %), the slope changing evenly and not hollow, the tail base
+     20–75 mm high (× the rat's size, its hind paws are on the floor), near
+     the earlier heights and smooth in time. Before, the steep pelvis and the
+     chain met in a kink, with `back_L2` too low: over 72 recordings the loin
+     was hollow by more than 15° in 28 % of the raised frames, now 10 %. Frames with
+     the shoulders low do not change. *MonoConfig.smooth_raised_back* turns it off.
 5. **Tail.** Each tail label hangs as low as possible on its line of
    sight without the tail stretching (lengths measured from the session).
 
@@ -416,8 +425,19 @@ hidden by unticking it.
 
   A frame is posed shortly after it is shown, starting from the nearest
   posed frame. *Fit all frames* poses all of them up front, for smooth
-  playback. The panel shows the marker error. A rat rearing upright goes
-  past the rig's 60° rearing limit and fits less well.
+  playback. The panel shows the marker error.
+  * **The back on the skin** (patch 122my). The virtual rodent's size is
+    the rat's back, tail base to head with the shoulders low, against
+    188.5 mm for a rat of size 1 (72 recordings of weighed rats, 6 %
+    spread). Its spine starts at the length that fits that back, and the
+    back's labels sit on the skin's midline at this rat's own spacing. They
+    count double in the fit, the thorax bends (three joints, ±25° up/down),
+    and belly and chest may flatten by 12 mm on the floor. On four
+    recordings the back's labels were 33 mm (rearing), 16 mm (between) and
+    20 mm (low) off the skin points they mark, now 10, 7 and 9 mm. The fit
+    also knows the muzzle: a lowered head used to touch the floor and lift
+    the whole body off its labels. Planted paws are further from the
+    gait's footfalls, 10–12 mm (median, two recordings) against 6 mm.
 * *Load…* also takes a mesh (`.obj`, `.stl` ASCII or binary, `.ply` ASCII
   or binary): an arena, a nest, objects. It is placed with a scale (e.g.
   1000 for a mesh in metres), a turn about the vertical and an offset in
@@ -472,7 +492,7 @@ hidden by unticking it.
     (median) and swing paws 7 mm. One in ten is 20–30 mm off: its target
     is out of the leg's reach from where the fitted body put the hip or
     shoulder.
-  * The model's size is now the gait's (nose to tail base, 1.19× on K7),
+  * The model's size was the gait's until 122my (nose to tail base, 1.19× on K7),
     so the body and the gait agree. With the spine's stretch, the markers
     fit as well at that size: 26.5 mm, against 26.0 mm at the back
     path's 1.44×.

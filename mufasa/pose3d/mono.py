@@ -25,6 +25,8 @@ One camera sees each label only as a ray; depth comes from body models:
    pulled to the Rat7M hump for that head height, backward bends past the
    Rat7M 95th percentile are penalised, the neck bends within the Rat7M
    range, all smooth over time.
+   Where the shoulders are raised, the whole back, the pelvis's labels too, is then solved again as one
+   smooth curve of the rat's own length (:mod:`mufasa.pose3d.rear_back`, patch 122my).
 5. **Tail** — each tail label hangs as low as it can on its ray without
    the tail stretching (lengths measured from the session).
 
@@ -106,6 +108,8 @@ class MonoConfig:
     pelvis_from_lumbar: bool = True
     spine_chain: bool = True
     chain_passes: int = 3
+    # with the shoulders raised, the whole back (the pelvis's labels too) on one smooth curve (122my)
+    smooth_raised_back: bool = True
     drape_tail: bool = True
     tail_floor_mm: float = 5.0
     max_pelvis_rise_mm: float = 90.0
@@ -566,6 +570,14 @@ def _reconstruct_mono(pose: Pose2D, camera: Camera, cfg: MonoConfig, progress,
             say(f"spine chain pass {p + 1}/{cfg.chain_passes}")
             _chain_refit(cam0, X, chain, free, prior, cfg, box, pool, device, anat)
         report["steps"].append(f"spine chain ({cfg.chain_passes} passes)")
+        if cfg.smooth_raised_back and len(spine) == 5:
+            from mufasa.pose3d.rear_back import refit_raised_back
+            say("raised back")
+            rep = refit_raised_back(X, cam0.center, list(reversed(spine)), cfg.head_back, hips,
+                                    zrange=anat.zrange_floor if anat is not None else None,
+                                    zmax=(box or {}).get("z", [0, 1e9])[1])
+            report["raised_back"] = rep
+            report["steps"].append("raised back on one curve")
     if anat is not None:
         report["anatomy"]["trunk_clamped_after_chain"] = anat.clamp(cam0, X, spine + hips)
         report["anatomy"]["bend_outside_range"] = anat.bend_violations(X, list(reversed(spine)) + [cfg.head_back])
@@ -635,7 +647,7 @@ def enforce_heights(df, names: list[str], *, camera: Camera | None = None, cente
     anat = Anatomy(lim, scale, names_map, margin=margin)
     out = {}
     for m in names:
-        X = df[[m + "_x", m + "_y", m + "_z"]].to_numpy(float)
+        X = df[[m + "_x", m + "_y", m + "_z"]].to_numpy(float, copy=True)
         lo, hi = anat.zrange_floor(m)
         z = X[:, 2]
         zc = np.clip(z, lo, hi)

@@ -6,6 +6,19 @@ to pick up next time. Keep entries dated and grouped by patch series so
 
 ---
 
+## Session 2026-12-22 — the back in rears, and the drawn rat's skin on its labels
+
+**122my — the back of a rearing rat on one curve; a drawn body that curls to the back's labels.**
+* User: "the model need to curl the spine more to fit the back of the 3d model to the height of the 3d data. The
+  markers should coregister with the outer "skin" of the rat model", and "during rearing the height of the back
+  markers shouldn't "break" the back of the rat model."
+* `mufasa/pose3d/rear_back.py`, called by the single-camera reconstruction; `RIG_VERSION` 4 (the thorax in four
+  bones); `PosedRig` puts the back's labels on the skin and sizes the rat by its back.
+* `PosedRig(..., own_labels=False)`: labels where the rig's profile has them, for poses made from the rig.
+* `enforce_heights` no longer fails with pandas 3 (read-only arrays).
+* The gait's own size (`animal_size`) is unchanged.
+* `tests/smoke_122my_back_on_the_skin.py`: 8 checks.
+
 ## Session 2026-12-21 — the runway from above; the gait model calibrated on its footfalls
 
 **122mq — `scripts/estimate_testes.py`: the testes in every frame from the hips and the tail's base.**

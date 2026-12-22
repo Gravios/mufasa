@@ -119,7 +119,7 @@ def main() -> int:
         gp, _ = G.write_gait(res, td / "w_gait.parquet")
         from mufasa.ui_qt.pose3d_viewer import load_pose3d
         pose = load_pose3d(td / "w_3d.parquet")
-        m = SM.load_model("virtual_rodent", pose)
+        m = SM.load_model("virtual_rodent", pose, own_labels=False)
         gsize = G.animal_size(G.BodyPhysics.virtual_rodent(), names, xyz)
         check(f"the rig's size is the gait's: {m.size:.3f} (nose to tail base {gsize:.3f})", abs(m.size - gsize) < 1e-9)
 
@@ -180,7 +180,7 @@ def main() -> int:
         QApplication.instance() or QApplication([])
         from mufasa.ui_qt.pose3d_viewer import Volume3DWidget
         vol = Volume3DWidget(pose)
-        r2 = SM.load_model("virtual_rodent", pose)
+        r2 = SM.load_model("virtual_rodent", pose, own_labels=False)
         vol.add_model(r2)
         vol.add_model(SM.GaitOverlay(gp))
         linked = r2.gait is vol.models[1]

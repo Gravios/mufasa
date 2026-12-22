@@ -286,7 +286,8 @@ class PosedRig:
     kind = "rig"
 
     def __init__(self, rig_path, pose, *, builtin: str | None = None, look: ModelLook | None = None,
-                 size: float | None = None) -> None:
+                 size: float | None = None, own_labels: bool = True) -> None:
+        # own_labels (122my): the back's labels where this rat has them; False: where the rig's profile puts them
         from mufasa.bodymodel.fit import Markers, Rig
         self.path, self.builtin = str(rig_path), builtin
         self.rig = Rig(rig_path)
@@ -301,8 +302,12 @@ class PosedRig:
         self._col = [pose.names.index(n) for n in self.names]
         self._rest = np.array([rest[n] for n in self.names])
         self.posture = list(self.rig.posture)
+        self.own_labels = bool(own_labels)
+        self.prior_centre = dict(self.rig.prior_centre)
         self.size = float(size) if size else self._estimate_size(rest)
         self._cache = PoseCache()                 # 122lb: shared with the background fit thread
+        self._to_the_labels()                     # 122my
+        self.weight = np.where(np.isin(self.names, BACK_LABELS) & self._on_skin, BACK_WEIGHT, 1.0)
         self.good_mm = 12.0                    # a start within this marker error ends the search
         # 122le: the mesh stays above the floor; marker heights within the body's range
         from mufasa.pose3d.rig_floor import floor_probes, target_z_range
@@ -322,7 +327,8 @@ class PosedRig:
 
     # -- size ------------------------------------------------------------- #
     def _estimate_size(self, rest) -> float:
-        """The animal against the rig. The virtual rodent (122lh): as the gait analysis measures it
+        """The animal against the rig. The virtual rodent: the length of the rat's back
+        (122my; :data:`LABEL_SPAN_MM`), or, without its labels (122lh), as the gait analysis measures it
         (nose to tail base, :func:`mufasa.pose3d.gait.animal_size`), so the hips and shoulders it
         poses are where the gait put the paws for; with the spine's stretch (122lg) the markers fit
         as well at that size (K7: 26.5 mm at 1.17×, 26.0 at the back path's 1.44×). Other rigs, or
@@ -331,6 +337,9 @@ class PosedRig:
         names = set(self.pose.names)
         if "virtual rodent" in str(prof.get("name", "")) and "back_V2" in names \
                 and names & {"head_nose", "head_back"}:
+            span = self._label_span()                              # 122my
+            if span is not None:
+                return span.sum() / LABEL_SPAN_MM
             from mufasa.pose3d.gait import BodyPhysics, animal_size
             s = animal_size(BodyPhysics.virtual_rodent(), self.pose.names, self.pose.xyz)
             if np.isfinite(s) and s > 0:
@@ -354,6 +363,48 @@ class PosedRig:
         r = d / np.maximum(dm, 1e-9)
         return float(np.nanmedian(r)) if np.isfinite(r).any() else 1.0
 
+    def _label_span(self) -> np.ndarray | None:
+        """The rat's own spacing of :data:`BACK_LABELS` (mm, tail end to head): medians over the frames with the
+        shoulders low (122my). None without all of them."""
+        if not self.own_labels or any(n not in self.pose.names for n in BACK_LABELS):
+            return None
+        X = self.pose.xyz[:, [self.pose.names.index(n) for n in BACK_LABELS]]
+        z = X[:, BACK_LABELS.index("back_T4"), 2]
+        ok = np.isfinite(X).all((1, 2))
+        low = ok & (z < 80)
+        if low.sum() < 20:
+            low = ok & (z <= np.nanmedian(z)) if ok.any() else ok
+        if low.sum() < 5:
+            return None
+        return np.median(np.linalg.norm(np.diff(X[low], axis=1), axis=2), axis=0)
+
+    def _to_the_labels(self) -> None:
+        """122my: the virtual rodent's back as long as this rat's labels say, each back label a point on its
+        skin. The model's back (crown to tail base) is about a third shorter than the labels of a rat of its
+        weight, so its spine starts from the length that fits (``stretch``'s middle) and changes about that;
+        the labels are then laid along the back's midline at the rat's own spacing."""
+        self._on_skin = False
+        prof = getattr(self.rig, "profile", None) or {}
+        span = self._label_span() if "virtual rodent" in str(prof.get("name", "")) else None
+        st = next((p for p in self.posture if p[0] == "stretch"), None)
+        if span is None or st is None or not np.isfinite(span).all() or span.sum() <= 0:
+            return
+        want = float(span.sum()) / self.size
+        line = lambda k: _dorsal_line(self.rig, k)  # noqa: E731
+        ks = np.arange(-0.3, 1.21, 0.1)
+        arc = np.array([line(k)[1][-1] for k in ks])
+        k0 = float(np.interp(want, arc, ks)) if np.all(np.diff(arc) > 0) else 0.0
+        ids, s = line(k0)
+        at = s[-1] * (1 - np.r_[0, np.cumsum(span)] / span.sum())          # from the crown; tail end first
+        for n, a in zip(BACK_LABELS, at, strict=True):
+            if n in self.names:
+                self.mk.spec[n] = ("vert", [int(i) for i in ids[int(np.argmin(np.abs(s - a)))]])
+        self.posture = [(p[0], k0 + st[1], k0 + st[2]) if p[0] == "stretch" else p for p in self.posture]
+        self.prior_centre["stretch"] = k0
+        self._on_skin = True
+        rest = self.mk.positions(self.rig, self.rig.skinning_matrices({**_neutral(), "stretch": k0}))
+        self._rest = np.array([rest[n] for n in self.names])
+
     # -- fit -------------------------------------------------------------- #
     def _x2p(self, x):
         p = _neutral()
@@ -372,10 +423,10 @@ class PosedRig:
         """122le: heights (mm) of the floor probes (:func:`mufasa.pose3d.rig_floor.floor_probes`),
         or of every trunk vertex of the drawn mesh."""
         from mufasa.bodymodel.fit import Rig
-        from mufasa.pose3d.rig_floor import trunk_vertices
+        from mufasa.pose3d.rig_floor import belly_give, trunk_vertices
         pr = trunk_vertices(self.rig) if every else self._probes
         V = Rig.lbs(G, self.rig.verts(p, True)[pr], self.rig.Wd[pr])
-        return self.size * V[:, 2] + tz
+        return self.size * (V[:, 2] + belly_give(self.rig, pr)) + tz        # 122my: a soft belly
 
     def _initial(self, Y, ok):
         """Heading and position from a 2-D Procrustes of the rest markers onto the data."""
@@ -384,7 +435,8 @@ class PosedRig:
         H = (A - a0).T @ (B - b0)
         phi = math.atan2(H[0, 1] - H[1, 0], H[0, 0] + H[1, 1])
         t = b0 - _yaw(np.r_[a0, 0.0][None], phi)[0, :2]
-        return np.r_[phi, t, 0.0, [0.0] * len(self.posture)]
+        return np.r_[phi, t, 0.0, [self.prior_centre.get("stretch", 0.0) if p[0] == "stretch" else 0.0
+                                   for p in self.posture]]
 
     def fit_frame(self, frame: int):
         """(parameters, marker RMS mm) for a frame, or None without enough markers."""
@@ -406,11 +458,11 @@ class PosedRig:
         lo = np.r_[-np.inf, -np.inf, -np.inf, -60.0, [p[1] for p in self.posture]]
         hi = np.r_[np.inf, np.inf, np.inf, 60.0, [p[2] for p in self.posture]]
         half = np.array([(p[2] - p[1]) / 2 or 1.0 for p in self.posture])
-        mid = np.array([self.rig.prior_centre.get(p[0], (p[1] + p[2]) / 2) for p in self.posture])
+        mid = np.array([self.prior_centre.get(p[0], (p[1] + p[2]) / 2) for p in self.posture])
 
         def res(x):
             P, G, p = self._markers_world(x)
-            r = ((P[ok] - Y[ok]) / 4.0).ravel()                      # 4 mm
+            r = ((P[ok] - Y[ok]) * self.weight[ok, None] / 4.0).ravel()                      # 4 mm
             fl = floor_residual(self._probe_z(G, p, x[3]))           # 122le: not under the floor
             return np.r_[r, 0.3 * (x[4:] - mid) / half, x[3] / 30.0, fl]
         nf = self._cache.nearest(frame, 30)
@@ -420,6 +472,9 @@ class PosedRig:
         if "rear" in [q[0] for q in self.posture]:
             rear[4 + [q[0] for q in self.posture].index("rear")] = 45.0
         cold = [x0, x0 + flip, x0 + rear, x0 + flip + rear]          # both headings, flat or rearing
+        curl = curled_start(self.posture)                            # 122my: or curled
+        if curl.any():
+            cold += [x0 + curl, x0 + flip + curl]
         nb = self._cache.get(nf) if nf is not None else None
         near = nb is not None
         starts = ([nb[0].copy()] if near else []) + cold
@@ -569,6 +624,54 @@ class PosedRig:
     def spec(self) -> dict:
         return {"kind": "rig", "path": self.path, "builtin": self.builtin, "size": self.size,
                 "look": vars(self.look).copy()}
+
+
+# 122my: the back's labels, tail end to head, and their length along the back of a rat of the model's size:
+# 72 recordings of weighed rats (355–463 g) on TactileArena's runway, spread 6 %
+BACK_LABELS = ["back_V2", "back_L6", "back_L2", "back_T8", "back_T4", "head_back"]
+LABEL_SPAN_MM = 188.5
+BACK_WEIGHT = 2.0             # the back's labels against the others in the fit
+
+
+def curled_start(posture) -> np.ndarray:
+    """122my: what to add to a flat start for a hunched one: the loin and the thorax half-way flexed (zero for
+    a rig whose thorax does not bend)."""
+    names = [p[0] for p in posture]
+    out = np.zeros(4 + len(names))
+    if "tho_pitch" in names and "stretch" in names:
+        out[4 + names.index("lum_pitch")], out[4 + names.index("tho_pitch")] = 7.0, 12.0
+    return out
+
+
+def _dorsal_line(rig, stretch: float = 0.0, step: float = 2.0) -> tuple[list, np.ndarray]:
+    """The skin's midline over the back, crown to tail base, at rest with the spine ``stretch``ed: per point the
+    skin vertices there (the nearest few to the midline's top), and its arc length from the crown (model mm)."""
+    p = {**_neutral(), "stretch": float(stretch)}
+    from itertools import combinations_with_replacement
+    V = rig.lbs(rig.skinning_matrices(p), rig.V, rig.W)
+    m = rig.profile["markers"]["head_back"]
+    y0 = V[[int(i) for i in m[1]], 1].mean() if m[0] == "vert" else V[:, 1].min()
+    G = rig.skinning_matrices(p)
+    t = rig.ix["Tail1"]
+    y1 = float((G[t] @ np.r_[rig.tails[t], 1.0])[1])
+    limbs = [rig.ix[b] for b in rig.names if b.endswith((".L", ".R"))]
+    mid = np.flatnonzero((np.abs(V[:, 0]) < 6) & (rig.W[:, limbs].sum(1) < 0.5))
+    mid = mid[[rig.V[i, 2] > 0.7 * rig.V[mid[np.abs(rig.V[mid, 1] - rig.V[i, 1]) < 6], 2].max() for i in mid]]   # the back
+    ids, ys, zs = [], [], []
+    for y in np.arange(y0, y1 + step, step):
+        near = mid[np.abs(V[mid, 1] - y) < 8]
+        if not len(near):
+            continue
+        top = mid[np.abs(V[mid, 1] - y) < 20]
+        top = top[V[top, 2] > V[near, 2].max() - 6]
+        c = top[np.argsort(np.abs(V[top, 0]) + np.abs(V[top, 1] - y))[:9]]   # skin points whose middle is there
+        ids.append(min((list(q) for q in combinations_with_replacement(c, 4)),
+                       key=lambda q: abs(V[q, 1].mean() - y) + 0.5 * abs(V[q, 0].mean())))
+        ys.append(y)
+        zs.append(V[near, 2].max())
+    from scipy.ndimage import gaussian_filter1d
+    z = gaussian_filter1d(np.array(zs), 4.0, mode="nearest")               # vertex steps are not the back's length
+    return ids, np.r_[0, np.cumsum(np.hypot(np.diff(ys), np.diff(z)))]
 
 
 def _neutral() -> dict:

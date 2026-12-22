@@ -158,7 +158,7 @@ def main() -> int:
     # the batched fit: kinematics
     path, truth = synthetic(tmp)
     pose = load_pose3d(path)
-    pr = SM.load_model("virtual_rodent", pose)
+    pr = SM.load_model("virtual_rodent", pose, own_labels=False)
     pr.size = 1.3
     prob = RB.RigProblem(pr, "cpu")
     rng = np.random.default_rng(1)
@@ -171,7 +171,7 @@ def main() -> int:
     mk2 = BF.Markers.build(pr.rig, None)
     head = np.flatnonzero(pr.rig.W[:, pr.rig.ix["Head"]] > 0.5)[:5]
     mk2.spec["head_left"] = ("vert", [int(i) for i in head])
-    pr2 = SM.load_model("virtual_rodent", pose)
+    pr2 = SM.load_model("virtual_rodent", pose, own_labels=False)
     pr2.mk = mk2
     pr2.size = 1.3
     prob2 = RB.RigProblem(pr2, "cpu")

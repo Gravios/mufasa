@@ -125,7 +125,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as td:
         pd.DataFrame(rows).to_parquet(Path(td) / "s_3d.parquet", index=False)
         pose = load_pose3d(Path(td) / "s_3d.parquet")
-        posed = SM.load_model("virtual_rodent", pose, size=1.2)
+        posed = SM.load_model("virtual_rodent", pose, size=1.2, own_labels=False)
         si = [n for n, _, _ in posed.posture].index("stretch")
         frames = [0, 19, 20, 21, 30, 31]
         fits = {f: posed.fit_frame(f) for f in frames}
@@ -133,13 +133,13 @@ def main() -> int:
         s_err = max(abs(fits[f][0][4 + si] - truth[f]) for f in frames)
         check(f"per-frame fit: hunched and stretched rats posed within {err:.1f} mm, stretch within {s_err:.3f}",
               err < 3.0 and s_err < 0.05)
-        stiff = SM.load_model("virtual_rodent", pose, size=1.2)
+        stiff = SM.load_model("virtual_rodent", pose, size=1.2, own_labels=False)
         stiff.posture = [(n, -1e-9, 1e-9) if n == "stretch" else (n, lo, hi) for n, lo, hi in stiff.posture]
         err0 = max(stiff.fit_frame(f)[1] for f in frames)
         check(f"with the length fixed (as before), the same rats are off by {err0:.1f} mm", err0 > 3 * max(err, 1.0))
         if rig_batch.available():
             import torch
-            bat = SM.load_model("virtual_rodent", pose, size=1.2)
+            bat = SM.load_model("virtual_rodent", pose, size=1.2, own_labels=False)
             bat.fit_frames(range(T), device="cpu")
             errb = max(bat.fit_frame(f)[1] for f in range(T))
             sb = max(abs(bat.fit_frame(f)[0][4 + si] - truth[f]) for f in range(T))

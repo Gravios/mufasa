@@ -47,11 +47,11 @@ of the mouse's:
 | Joint | Limit | Source |
 |---|---|---|
 | Lumbar (6 joints) | sideways ±10°, up/down ±15° per joint (+ flexes) | the model's two bend joints (±30°) and two extension joints (−30…45°, + flexing): 90° of flexion in all. Extension goes past the model's 60° to 90°, for its rigid thorax (patch 122lg) |
-| Thorax | rigid | the model |
+| Thorax (3 joints) | sideways ±8°, up/down ±25° per joint | assumed: the model's thorax is one rigid body; a rat's back curls over it (patch 122my) |
 | Cervical (7 bones) | sideways ±10°, up/down −10…+15° | the model's three extension joints (−23…35°) and two bend joints (±35°) |
 | Head (atlas) | up/down −45…+5°; sideways ±30° | the model; sideways assumed |
 | Tail (29 joints) | ±8° per joint (the model allows ±15°); the first fixed | the model |
-| Body | rearing −10…60°, roll ±15° about the hind paws | assumed |
+| Body | rearing −10…85°, roll ±15° about the hind paws | assumed |
 | Width | `widen` 0…0.5 per frame (the trunk up to 1.5× wider) | for heavy rats; see *Width* |
 | Length | `stretch` −0.3…+0.4 per frame (the spine and neck 30 % shorter … 40 % longer) | hunched to stretched; see *Length* |
 
@@ -80,7 +80,7 @@ handle this:
   1.5× wider than the rig, with a weak pull back to the rig's width. A rat
   that curls up can then widen without the whole video taking that width.
 
-**Length** (patch 122lg). The model's thorax is one rigid body and its
+**Length** (patch 122lg). The model's thorax is one rigid body (it bends since 122my) and its
 bones keep their lengths, so bending alone barely changes how long it is.
 A rat's length changes a lot between hunched and stretched. On K7 the
 back's path from `head_back` to `back_V2` spans 162–291 mm (5–95 %), while
@@ -93,7 +93,7 @@ stretch: 34 mm on the longest tenth, against 25 mm on the shortest.
   longer. Nose to tail base goes from 0.8× to 1.27× the model's. The
   pelvis, hind legs and tail stay where they are, and the forelegs move
   with the thorax.
-* It stands in for what the model cannot do: bend its thorax, slide its
+* It stands in for what the model cannot do: slide its
   scapulae, straighten the curve of its neck.
 * Before this patch, the lumbar limits had the model's flexion and
   extension the wrong way round (+10° flexion, −15° extension per joint).
@@ -105,7 +105,7 @@ on the shortest tenth, 226 mm on the longest). Marker error is now
 on the next 15 % (29 before).
 
 A rig opts in by listing the bones whose joints slide as `stretch` in its
-profile (the virtual rodent: `Spine1`–`Spine6`, `Neck1`–`Neck7`, `Head`)
+profile (the virtual rodent: `Spine1`–`Spine9`, `Neck1`–`Neck7`, `Head`)
 and `stretch` among its `posture` values. The HBP mouse has none.
 
 After a fit, the log gives the mask's area against the fitted body's, and

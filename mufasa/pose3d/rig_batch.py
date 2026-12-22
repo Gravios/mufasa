@@ -73,7 +73,7 @@ class RigProblem:
             for b in rig.groups.get(g, ()):
                 rot[b] = (pi.get(yaw), pi.get("tail_pitch"))
         # only the bones the markers depend on, and their ancestors (in the rig's order)
-        from mufasa.pose3d.rig_floor import floor_probes, trunk_vertices
+        from mufasa.pose3d.rig_floor import belly_give, floor_probes, trunk_vertices
         probes, trunk = floor_probes(rig), trunk_vertices(rig)
         need = set()
         groups = [np.flatnonzero(rig.Wd[trunk].sum(0) > 0)]        # 122le: the trunk's bones (floor)
@@ -131,6 +131,9 @@ class RigProblem:
         self.fw = torch.as_tensor(rig.Wd[probes].astype(float)[:, keep], dtype=dt, device=dev)
         self.fv = torch.as_tensor(rig.Vd[probes], dtype=dt, device=dev)
         self.fd = torch.as_tensor(rig.Dd[probes], dtype=dt, device=dev)
+        self.fg = torch.as_tensor(belly_give(rig, probes), dtype=dt, device=dev)     # 122my
+        self.ag = torch.as_tensor(belly_give(rig, trunk), dtype=dt, device=dev)
+        self.wt = torch.as_tensor(posed.weight, dtype=dt, device=dev)[:, None]
         self.i_widen = pi.get("widen")
         # the drawn mesh's trunk, for the exact lift after the solve
         self.aw = torch.as_tensor(rig.Wd[trunk].astype(float)[:, keep], dtype=dt, device=dev)
@@ -141,7 +144,7 @@ class RigProblem:
         lo = np.r_[-np.inf, -np.inf, -np.inf, -60.0, [p[1] for p in posed.posture]]
         hi = np.r_[np.inf, np.inf, np.inf, 60.0, [p[2] for p in posed.posture]]
         half = np.array([(p[2] - p[1]) / 2 or 1.0 for p in posed.posture])
-        mid = np.array([rig.prior_centre.get(p[0], (p[1] + p[2]) / 2) for p in posed.posture])
+        mid = np.array([posed.prior_centre.get(p[0], (p[1] + p[2]) / 2) for p in posed.posture])
         self.lo_np, self.hi_np = lo, hi
         self.lo = torch.as_tensor(np.where(np.isfinite(lo), lo, -1e12), dtype=dt, device=dev)
         self.hi = torch.as_tensor(np.where(np.isfinite(hi), hi, 1e12), dtype=dt, device=dev)
@@ -178,7 +181,7 @@ class RigProblem:
     def mesh_z(self, x):
         """122le: heights (mm) of every trunk vertex of the drawn mesh for one frame's parameters."""
         R, T = self._bones(x)
-        return self._z(R, T, x, self.aw, self.av, self.ad)
+        return self._z(R, T, x, self.aw, self.av, self.ad) + self.size * self.ag
 
     def _z(self, R, T, x, W, V, D):
         """Heights of skinned vertices (weights W, rest V, widening D): the heading does not
@@ -230,12 +233,12 @@ class RigProblem:
         c, s = torch.cos(x[0]), torch.sin(x[0])
         Px = c * P[:, 0] - s * P[:, 1] + x[1]
         Py = s * P[:, 0] + c * P[:, 1] + x[2]
-        fz = self._z(R, T, x, self.fw, self.fv, self.fd)          # the floor probes
+        fz = self._z(R, T, x, self.fw, self.fv, self.fd) + self.size * self.fg          # the floor probes
         return torch.stack([Px, Py, P[:, 2] + x[3]], 1), fz
 
     def residual(self, x, Y, ok):
         P, fz = self._world(x)
-        r = ((P - Y) / 4.0) * ok[:, None]
+        r = ((P - Y) / 4.0) * self.wt * ok[:, None]
         fl = torch.clamp(self.floor_z - fz, min=0.0) / self.floor_sigma
         return torch.cat([r.reshape(-1), 0.3 * (x[4:] - self.mid) / self.half, (x[3] / 30.0)[None], fl])
 
@@ -322,7 +325,9 @@ def fit_rig_frames(posed, frames, *, device: str = "auto", chunk: int = 2048, it
     with fewer than three markers are left out. ``progress(done, total)``; ``stop()`` → True
     ends early (what is done is returned)."""
     from mufasa.pose3d.rig_floor import clip_targets
+    from mufasa.pose3d.scene_models import curled_start
     prob = RigProblem(posed, device)
+    curl = curled_start(posed.posture)
     zlo, zhi = posed._zlo, posed._zhi
     pose = posed.pose
     frames = [int(f) for f in frames]
@@ -350,7 +355,7 @@ def fit_rig_frames(posed, frames, *, device: str = "auto", chunk: int = 2048, it
         N = len(Y)
         fa = np.array(fr)
 
-        def cold(k):
+        def cold(k, Y=Y, ok=ok):
             """Every cold start (both headings, flat or rearing) for rows ``k``; the best of each."""
             x0 = _initial(posed, Y[k], ok[k])
             starts = [x0, x0.copy(), x0.copy(), x0.copy()]
@@ -359,11 +364,19 @@ def fit_rig_frames(posed, frames, *, device: str = "auto", chunk: int = 2048, it
             if i_rear is not None:
                 starts[2][:, i_rear] = 45.0
                 starts[3][:, i_rear] = 45.0
-            n = len(k)
-            X, C, R = prob.solve(np.vstack(starts), np.tile(Y[k], (4, 1, 1)), np.tile(ok[k], (4, 1)), iters=iters)
-            X, C, R = X.reshape(4, n, -1), C.reshape(4, n), R.reshape(4, n)
+            n, m = len(k), len(starts)
+            X, C, R = prob.solve(np.vstack(starts), np.tile(Y[k], (m, 1, 1)), np.tile(ok[k], (m, 1)), iters=iters)
+            X, C, R = X.reshape(m, n, -1), C.reshape(m, n), R.reshape(m, n)
             b = C.argmin(0)
-            return X[b, np.arange(n)], C[b, np.arange(n)], R[b, np.arange(n)]
+            x, c, r = X[b, np.arange(n)], C[b, np.arange(n)], R[b, np.arange(n)]
+            off = np.flatnonzero(r > posed.good_mm) if curl.any() else []       # 122my: still off: or curled
+            if len(off):
+                h = np.where(b[off] % 2 == 0, 0, 1)                             # the heading that did best
+                Xc, Cc, Rc = prob.solve(np.stack([starts[a][o] for a, o in zip(h, off, strict=True)]) + curl,
+                                        Y[k][off], ok[k][off], iters=iters)
+                imp = Cc < c[off]
+                x[off[imp]], c[off[imp]], r[off[imp]] = Xc[imp], Cc[imp], Rc[imp]
+            return x, c, r
 
         # keyframes: every ``key_every``-th row and the first after a gap, from cold starts
         gap = np.r_[True, np.diff(fa) > 1]

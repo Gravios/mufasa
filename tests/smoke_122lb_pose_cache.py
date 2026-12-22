@@ -128,7 +128,7 @@ def main() -> int:
     path, truth = synthetic(tmp, n=60)
     pose = load_pose3d(path)
     from mufasa.pose3d.scene_models import load_model
-    m = load_model("virtual_rodent", pose)
+    m = load_model("virtual_rodent", pose, own_labels=False)
     m.size = 1.3
     vol = Volume3DWidget(pose)
     vol.setAttribute(Qt.WA_DontShowOnScreen, True)
