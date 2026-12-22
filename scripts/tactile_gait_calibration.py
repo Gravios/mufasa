@@ -28,8 +28,12 @@ Stages (each skips what is already done, unless ``--overwrite``)
    swing range, the speeds the laws hold over, base of support and how far ahead of the girdles the
    paws land, fore and hind, and the interlimb phases. Written as ``tactile_gait_bounds.json``
    (``mufasa-pose3d gait --bounds-file``, :func:`mufasa.pose3d.gait.load_bounds`).
-6. **refit** — the model again, with the fitted bounds.
-7. **score** — each footfall against the model's stances, default and fitted: whether the model
+   And the **stride clock** (122mv, :mod:`mufasa.pose3d.stride_clock`): the walking touch-downs teach it to
+   read each limb pair's place in the stride from the body's sway. Written as ``stride_clock.json``
+   (``mufasa-pose3d gait --stride-clock``).
+6. **refit** — the model again, with the fitted bounds, and with the fitted bounds and the stride clock
+   ("sway").
+7. **score** — each footfall against the model's stances, default, fitted and sway: whether the model
    has that paw down at mid-stance, how far its stance is (mm), whether the nearest planted paw
    is the right one, the onset's error.
 8. **report** — ``report.md``, the tables and the figures.
@@ -38,7 +42,7 @@ Outputs (``--out``)
 -------------------
 ``sessions.csv`` (each session: split, camera, mass, status per stage), ``cameras/``,
 ``pose3d/``, ``gait/`` (``<stem>.default_gait.parquet``, ``<stem>.fitted_gait.parquet`` and their
-steps), ``footfalls_measured.parquet``, ``tactile_gait_bounds.json``, ``scores_footfalls.parquet``,
+steps), ``footfalls_measured.parquet``, ``tactile_gait_bounds.json``, ``stride_clock.json``, ``scores_footfalls.parquet``,
 ``scores_sessions.csv``, ``qc/<stem>.png`` (the floor and the timeline: plates against the model),
 ``fit_laws.png``, ``fit_offsets.png``, ``scores.png``, ``report.md``.
 
@@ -196,11 +200,28 @@ def run_pose3d(tracking, camera, out, device="auto", fps=30.0) -> tuple[int, str
     return p.returncode, (p.stdout + p.stderr)[-4000:]
 
 
-def run_gait(pose3d, out, mass_g: float, bounds: dict, fps: float = 30.0) -> dict:
+def run_gait(pose3d, out, mass_g: float, bounds: dict, fps: float = 30.0, clock=None) -> dict:
     from mufasa.pose3d.gait import gait_from_pose3d, write_gait
-    res = gait_from_pose3d(pose3d, fps=fps, mass_g=mass_g if np.isfinite(mass_g) else None, bounds=bounds)
+    res = gait_from_pose3d(pose3d, fps=fps, mass_g=mass_g if np.isfinite(mass_g) else None, bounds=bounds,
+                           clock=clock)
     write_gait(res, out, {"pose3d": str(pose3d)})
     return res.summary
+
+
+def fit_clock(m: pd.DataFrame, pose3d, stride, fps: float = 30.0, walk_mm_s: float = 100.0):
+    """The stride clock (122mv) from the walking touch-downs of the measured footfalls ``m``; ``pose3d``:
+    session → its 3-D pose file."""
+    from mufasa.pose3d.io import marker_names, read_pose3d
+    from mufasa.pose3d.stride_clock import fit_stride_clock
+    recs = []
+    w = m[m.moving.astype(bool) & (m[SPEED] > walk_mm_s)]
+    for stem, g in w.groupby("session"):
+        d, _ = read_pose3d(pose3d(stem))
+        names = marker_names(d)
+        xyz = np.stack([d[[f"{k}_x", f"{k}_y", f"{k}_z"]].to_numpy(float) for k in names], 1)
+        recs.append((names, xyz, fps, list(zip(g.paw, np.searchsorted(d["frame"].to_numpy(), g.frame_on),
+                                               strict=True))))
+    return fit_stride_clock(recs, stride, info={"sessions": sorted(w.session.unique())})
 
 
 def _gait_job(kw):
@@ -365,9 +386,10 @@ def recover_status(S: pd.DataFrame, out: Path) -> int:
         have = {"camera_file": str(cam) if cam.exists() else "",
                 "pose3d_status": "ok" if (out / "pose3d" / f"{r.session}_3d.parquet").exists() else "",
                 "default_status": "ok" if (out / "gait" / f"{r.session}.default_gait.parquet").exists() else "",
-                "fitted_status": "ok" if (out / "gait" / f"{r.session}.fitted_gait.parquet").exists() else ""}
+                "fitted_status": "ok" if (out / "gait" / f"{r.session}.fitted_gait.parquet").exists() else "",
+                "sway_status": "ok" if (out / "gait" / f"{r.session}.sway_gait.parquet").exists() else ""}
         for c, v in have.items():
-            if v and not str(S.at[i, c]):
+            if v and c in S and not str(S.at[i, c]):
                 S.at[i, c] = v
                 n += 1
     return n
@@ -488,7 +510,7 @@ def _plt():
     return plt
 
 
-def qc_session(path, stem, ff, steps_default, steps_fitted, cam_t, split):
+def qc_session(path, stem, ff, steps_default, steps_fitted, cam_t, split, best="fitted"):
     """The floor (plates filled, the fitted model's stances hollow, joined when matched) and the
     timeline (per paw: plates, default, fitted)."""
     plt = _plt()
@@ -502,14 +524,14 @@ def qc_session(path, stem, ff, steps_default, steps_fitted, cam_t, split):
             ax.scatter(b.x, b.y, s=40, facecolors="none", edgecolors=COLORS[p], lw=1.2)
     ax.set_aspect("equal")
     ax.set(xlabel="x (mm)", ylabel="y (mm)",
-           title=f"{stem} ({split}) — the floor: plates (filled), fitted model's stances (rings)")
+           title=f"{stem} ({split}) — the floor: plates (filled), {best} model's stances (rings)")
     ax.legend(ncol=4, fontsize=8, loc="upper right")
     tl = fig.add_subplot(2, 1, 2)
     tf = lambda fr: cam_t[np.clip(np.asarray(fr, int), 0, len(cam_t) - 1)]  # noqa: E731
     y = 0
     ticks, labels = [], []
     for p in PAWS:
-        for name, src in (("plates", None), ("default", steps_default), ("fitted", steps_fitted)):
+        for name, src in (("plates", None), ("default", steps_default), (best, steps_fitted)):
             if src is None and name != "plates":
                 y += 1
                 continue
@@ -614,7 +636,7 @@ def fig_scores(path, sc: pd.DataFrame):
     plt = _plt()
     fig, axs = plt.subplots(1, 2, figsize=(12, 4.5))
     for split, ls in (("train", ":"), ("test", "-")):
-        for which, c in (("default", "0.4"), ("fitted", "m")):
+        for which, c in (("default", "0.4"), ("fitted", "m"), ("sway", "tab:green")):
             e = np.sort(sc[(sc.split == split) & (sc.bounds == which)].err_mm.dropna().to_numpy())
             if len(e):
                 axs[0].plot(e, np.arange(1, len(e) + 1) / len(e), ls, c=c, label=f"{which}, {split}")
@@ -686,13 +708,15 @@ def main(argv=None) -> int:
     sp = out / "sessions.csv"
     if sp.exists():                  # carry on from an earlier run (--overwrite redoes the stages asked, not the rest)
         old = pd.read_csv(sp).set_index("session")
-        for c in ("split", "camera_file", "camera_note", "pose3d_status", "default_status", "fitted_status"):
+        for c in ("split", "camera_file", "camera_note", "pose3d_status", "default_status", "fitted_status",
+              "sway_status"):
             if c in old:
                 S[c] = S.session.map(old[c])
     if "split" not in S or S.split.isna().any():
         S["split"] = split_sessions(S, a.test, a.seed)
     S["mass_g"] = [rat_mass(a.mass, s) for s in S.session]
-    for c in ("camera_file", "camera_note", "pose3d_status", "default_status", "fitted_status"):
+    for c in ("camera_file", "camera_note", "pose3d_status", "default_status", "fitted_status",
+              "sway_status"):
         if c not in S:
             S[c] = ""
         S[c] = S[c].fillna("").astype(str)
@@ -773,11 +797,12 @@ def main(argv=None) -> int:
 
     from mufasa.pose3d.gait import BOUNDS, load_bounds, read_gait
 
-    def gait_stage(which: str, bounds: dict):
+    def gait_stage(which: str, bounds: dict, clock=None):
         (out / "gait").mkdir(exist_ok=True)
-        jobs = [(i, dict(pose3d=p3(r.session), out=gpath(r.session, which), mass_g=r.mass_g, bounds=bounds, fps=a.fps))
+        jobs = [(i, dict(pose3d=p3(r.session), out=gpath(r.session, which), mass_g=r.mass_g, bounds=bounds, fps=a.fps,
+                         clock=clock))
                 for i, r in S.iterrows() if p3(r.session).exists()
-                and (a.overwrite or which == "fitted" or not gpath(r.session, which).exists())]
+                and (a.overwrite or which != "default" or not gpath(r.session, which).exists())]
         col = f"{which}_status"
         with ProcessPoolExecutor(max(1, a.jobs)) as ex:
             for (i, _), res in zip(jobs, ex.map(_gait_job, [j for _, j in jobs]), strict=True):
@@ -809,7 +834,7 @@ def main(argv=None) -> int:
         print(f"measured: {len(M)} footfalls from {M.session.nunique() if len(M) else 0} sessions")
 
     # 5. fit -------------------------------------------------------------------------------- #
-    bpath = out / "tactile_gait_bounds.json"
+    bpath, cpath = out / "tactile_gait_bounds.json", out / "stride_clock.json"
     if "fit" in stages:
         M = pd.read_parquet(mpath)
         tr = M[M.split == "train"]
@@ -818,11 +843,20 @@ def main(argv=None) -> int:
         fig_laws(out / "fit_laws.png", tr, fitted)
         fig_offsets(out / "fit_offsets.png", tr, fitted)
         fig_speed(out / "speed_check.png", M)
+        try:
+            clk = fit_clock(tr, p3, (fitted["stride_at_rest_mm"], fitted["stride_per_speed_s"]), a.fps)
+            clk.save(cpath)
+            print(f"stride clock: {clk.info['touch_downs']} walking touch-downs -> {cpath}")
+        except ValueError as e:                              # too few touch-downs: the bounds alone
+            cpath.unlink(missing_ok=True)
+            print(f"no stride clock: {e}", file=sys.stderr)
         print(f"fitted on {tr.session.nunique()} sessions, {len(tr)} footfalls -> {bpath}")
 
     # 6. the model with the fitted bounds -------------------------------------------------- #
     if "refit" in stages:
         gait_stage("fitted", load_bounds(bpath))
+        if cpath.exists():
+            gait_stage("sway", load_bounds(bpath), str(cpath))
 
     # 7. score ------------------------------------------------------------------------------ #
     if "score" in stages:
@@ -833,14 +867,15 @@ def main(argv=None) -> int:
             ff = plate_footfalls(r.paws, r.camera_file, cam_t, a.min_confidence)
             ff["session"] = r.session
             st = {}
-            for which in ("default", "fitted"):
+            for which in ("default", "fitted", "sway"):
                 if spath(r.session, which).exists():
                     st[which] = pd.read_csv(spath(r.session, which))
                     sc = score_session(ff, st[which], cam_t)
                     sc["bounds"], sc["split"] = which, r.split
                     parts.append(sc)
-            qc_session(out / "qc" / f"{r.session}.png", r.session, ff, st.get("default"), st.get("fitted"), cam_t,
-                       r.split)
+            qc_session(out / "qc" / f"{r.session}.png", r.session, ff, st.get("default"),
+                       st.get("sway", st.get("fitted")), cam_t, r.split,
+                       "sway" if "sway" in st else "fitted")
         if not parts:
             print("score: no session with its model's steps to score (the gait stage has not run, or failed: see "
                   "sessions.csv)", file=sys.stderr)
@@ -912,7 +947,9 @@ def write_report(out: Path, S: pd.DataFrame, a) -> None:
             s = summarise(g)
             L.append(f"| {b_} | {sp_} | {s['footfalls']} | {s['down']:.0%} | {pct(s['down_chance'])} | {s['within_20mm']:.0%} | "
                      f"{s['median_err_mm']} | {s['nearest_right']:.0%} | {s['median_abs_onset_s']} |")
-        L += ["", "By chance: the same model's steps shifted ½–1½ s in time. Paw down no higher than this says the "
+        L += ["", "default: CatWalk's bounds; fitted: the bounds above; sway: those, with the stride clock read from "
+              "the body's sway (`stride_clock.json`; `mufasa-pose3d gait --stride-clock`).",
+              "", "By chance: the same model's steps shifted ½–1½ s in time. Paw down no higher than this says the "
               "model's timing does not follow the rat's.",
               "", "Walking and standing (held out):", "", "| bounds | walking | footfalls | paw down | by chance | "
               "median error (mm) | nearest right |", "|---|---|---|---|---|---|---|"]
@@ -923,8 +960,9 @@ def write_report(out: Path, S: pd.DataFrame, a) -> None:
         L += ["", "![scores](scores.png)", ""]
         if sp.exists():
             per = pd.read_csv(sp)
-            w = per[(per.bounds == "fitted")].sort_values("median_err_mm", ascending=False).head(10)
-            L += ["Worst sessions (fitted; `qc/<session>.png`):", ""] + \
+            best = "sway" if (per.bounds == "sway").any() else "fitted"
+            w = per[per.bounds == best].sort_values("median_err_mm", ascending=False).head(10)
+            L += [f"Worst sessions ({best}; `qc/<session>.png`):", ""] + \
                  [f"* {r.session} ({r.split}): {r.median_err_mm} mm, paw down {r.down:.0%}, nearest right "
                   f"{r.nearest_right:.0%}" for _, r in w.iterrows()] + [""]
     (out / "report.md").write_text("\n".join(L))

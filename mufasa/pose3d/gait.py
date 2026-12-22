@@ -689,9 +689,11 @@ def animal_size(phys: BodyPhysics, names, xyz) -> float:
 
 def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | None = None,
                   mass_g: float | None = None, bounds: dict | None = None,
-                  phys: BodyPhysics | None = None) -> GaitResult:
+                  phys: BodyPhysics | None = None, clock=None) -> GaitResult:
     """Paws, loads and gait from 3-D markers ``xyz`` (T, M, 3; mm, z up from the floor) named
-    ``names``, at video frames ``frames`` recorded at ``fps``."""
+    ``names``, at video frames ``frames`` recorded at ``fps``. ``clock`` (122mv): a
+    :class:`mufasa.pose3d.stride_clock.StrideClock`, or a file of one, reads each limb pair's place in
+    the stride from the body's sway, in place of the clock that only counts the distance walked."""
     phys = phys or BodyPhysics.virtual_rodent()
     b = {**BOUNDS, **(bounds or {})}
     names = list(names)
@@ -831,6 +833,20 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
         """The walking timing (stride clock, partner's lag) holds for paw p now (122mu)."""
         return clock_v <= 0 or walk_v[p[1]][t] >= clock_v
 
+    sway = None
+    if clock is not None:
+        from mufasa.pose3d.stride_clock import SIDE, StrideClock, unwrap_phase
+        clk = clock if isinstance(clock, StrideClock) else StrideClock.load(clock)
+        read = clk.read(names, xyz, fps)
+        sway = {L: unwrap_phase(z) for L, z in read.items()}
+        sway_sure = {L: np.abs(z) for L, z in read.items()}
+
+    def next_down(p, t):
+        """When the sway next brings paw p's touch-down round (s)."""
+        u = sway[p[1]] - SIDE[p[0]]
+        k = int(np.searchsorted(u, math.floor(u[t]) + 1.0))
+        return tt[k] if k < T else tt[-1] + dt
+
     def clock_lift_ok(p, t, now, period):
         """The other side's paw planted for (duty − ½) of a stride (CatWalk rats lift a paw that
         long after the other side's landed; at most a minimum stance); no condition once the
@@ -915,7 +931,10 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
             # (CatWalk rats: hind left 0, hind right ½, fore left 0.39, fore right 0.89)
             duty = gait_laws(lsp(p, t), p, b)["duty"]
             psi = (phi - offs[p]) % 1.0
-            if (on_clock and np.isfinite(period) and period < 4.0 and psi >= duty and behind < 0
+            if on_clock and sway is not None:            # 122mv: the sway says when; reach still forces
+                psi = (sway[p[1]][t] - SIDE[p[0]]) % 1.0
+                wanted = clock = psi >= duty
+            elif (on_clock and np.isfinite(period) and period < 4.0 and psi >= duty and behind < 0
                     and since[p] <= now - (psi - duty) * period):
                 wanted = clock = True
             if forced or (wanted and now - since[p] >= st_min):
@@ -923,7 +942,7 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
         for soft, off_clock, _, p in sorted(want):
             if p not in planted:
                 continue
-            if soft and timed(p, t) and not clock_lift_ok(p, t, now, period):
+            if soft and timed(p, t) and sway is None and not clock_lift_ok(p, t, now, period):
                 continue
             if soft and not timed(p, t) and state[PARTNER[p]] != "stance":
                 continue                                    # one of a pair at a time
@@ -943,7 +962,9 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
             # up), within the swings seen; a paw lifted off the clock swings its usual time
             dur = gait_laws(lsp(p, t), p, b)["swing_s"]
             psi = (phi - offs[p]) % 1.0
-            if timed(p, t) and np.isfinite(period) and period < 4.0 and psi >= gait_laws(lsp(p, t), p, b)["duty"]:
+            if timed(p, t) and sway is not None:
+                dur = next_down(p, t) - now
+            elif timed(p, t) and np.isfinite(period) and period < 4.0 and psi >= gait_laws(lsp(p, t), p, b)["duty"]:
                 dur = (1.0 - psi) * period
             land_at[p] = now + float(np.clip(dur, sw_min, sw_max))
         # 2. touch-downs
@@ -1005,6 +1026,9 @@ def estimate_gait(names, xyz: np.ndarray, frames, fps: float, *, size: float | N
             # 122lf: the body's velocity along and across its heading, how fast it turns, and when
             "v_fwd_mm_s": v_fwd, "v_lat_mm_s": v_lat, "yaw_rate_deg_s": yaw_mid,
             "heading_ok": level_mid, "turning": turning, "sidestep": sidestep}
+    if sway is not None:                                  # 122mv: 0 the pair's left paw lands, ½ its right
+        for L, nm in (("H", "hind"), ("F", "fore")):
+            cols[f"stride_phase_{nm}"], cols[f"stride_phase_{nm}_sure"] = sway[L] % 1.0, sway_sure[L]
     for k, s in enumerate(SECTIONS):
         h = sec_head[:, k]
         lt = lat_of(h)

@@ -716,6 +716,21 @@ fitted from (100 mm/s). Its scores also say how often the paw would be down by c
 (the model's steps shifted ½–1½ s): the model knows the rat's stepping only as far
 as it beats that.
 
+**Timed by the body's sway** (patch 122mv; `mufasa.pose3d.stride_clock`, `mufasa-pose3d gait
+--stride-clock stride_clock.json`). The model's own stride clock counts the distance walked from an
+arbitrary start, so it cannot know which foot is down. A stride clock fitted on measured
+touch-downs reads that from the sway of the back, hips, head and tail: a ridge regression on
+± ¾ stride round each frame gives the phase of the hind and of the fore pair (0 the left paw lands,
+½ the right), followed forwards and backwards through the recording. While the rat walks, a paw is
+lifted and landed by it; reach still forces a lift. The gait file gains `stride_phase_hind`,
+`stride_phase_fore` and, 0 to 1, how sure each is (`…_sure`). It needs the 15 back, hip, head and
+tail markers it was fitted on. The calibration fits it on the training sessions and scores it as
+"sway".
+
+On 24 held-out TactileArena sessions, for the 987 walking footfalls: the paw down when the plates
+say so 72 % → 84 % (by chance 71 %), the nearest planted paw the right one 56 % → 79 %, within 20 mm
+32 % → 57 %. Slow and standing footfalls hardly change: there the clock is not used.
+
 The bounds are adult-rat values. For a juvenile, a mouse or an unusually
 large rat, `--gait-scale k` scales lengths by k and times by √k (dynamic
 similarity). `scripts/calibrate_gait_catwalk.py` re-fits the laws from the

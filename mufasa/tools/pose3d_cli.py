@@ -17,7 +17,7 @@
     mufasa-pose3d dynamics X_3d.parquet --gait X_gait.parquet --muscles rat_hindlimb.osim  # + muscle forces
     mufasa-pose3d dynamics X_3d.parquet --gait X_gait.parquet --muscles ... --optimise     # + re-solved motion
     mufasa-pose3d animal K7_a_3d.parquet K7_b_3d.parquet --out K7.animal.json             # calibrate once
-    mufasa-pose3d gait X_3d.parquet --out X_gait.parquet [--mass-g 450] [--fps 30] [--bounds-file B.json]  # paws
+    mufasa-pose3d gait X_3d.parquet --out X_gait.parquet [--mass-g 450] [--fps 30] [--bounds-file B.json] [--stride-clock C.json]  # paws
     mufasa-pose3d body-fit RIG.rig.npz VIDEO POSE --out FIT.parquet [--start 0 --stop N --step 1 --workers 4]
         [--no-refine] [--smoothness 0.5] [--scale PX] [--overlay OUT.mp4 [--side-by-side]]
     mufasa-pose3d render-animation PATH.camera.json --pose X_3d.parquet [--video X.mp4] --out X_anim.mp4 \
@@ -164,6 +164,8 @@ def build_parser() -> argparse.ArgumentParser:
     ga.add_argument("--size", type=float, help="the animal against the virtual rodent (default: nose to tail base)")
     ga.add_argument("--bounds", choices=["catwalk", "tactilearena"], default="catwalk",
                     help="gait bounds: CatWalk rats, speed-dependent (default), or TactileArena's fixed ones")
+    ga.add_argument("--stride-clock", help="a stride clock (JSON, tactile_gait_calibration.py's stride_clock.json): "
+                    "walking steps timed by the body's sway instead of the distance walked")
     ga.add_argument("--bounds-file", help="gait bounds from a JSON file over --bounds (e.g. a calibration "
                     "from footfalls: scripts/tactile_gait_calibration.py)")
     ga.add_argument("--gait-scale", type=float, default=1.0,
@@ -349,7 +351,8 @@ def main(argv: list[str] | None = None) -> int:
         bnd = bounds_preset(a.bounds, a.gait_scale)
         if a.bounds_file:
             bnd = {**load_bounds(a.bounds_file, bnd), "scale": float(a.gait_scale)}
-        res = gait_from_pose3d(a.pose3d, fps=a.fps, mass_g=a.mass_g, size=a.size, bounds=bnd)
+        res = gait_from_pose3d(a.pose3d, fps=a.fps, mass_g=a.mass_g, size=a.size, bounds=bnd,
+                               clock=a.stride_clock)
         g, s = write_gait(res, a.out, {"pose3d": str(a.pose3d)})
         sm = res.summary
         for w in sm.get("contract", []):
