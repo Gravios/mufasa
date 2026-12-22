@@ -236,6 +236,23 @@ class RigProblem:
         fz = self._z(R, T, x, self.fw, self.fv, self.fd) + self.size * self.fg          # the floor probes
         return torch.stack([Px, Py, P[:, 2] + x[3]], 1), fz
 
+    def residual_held(self, x, Y, ok, centre, hold):
+        """122mz: :meth:`residual`, the posture pulled to ``centre`` by ``hold``."""
+        P, fz = self._world(x)
+        r = ((P - Y) / 4.0) * self.wt * ok[:, None]
+        fl = torch.clamp(self.floor_z - fz, min=0.0) / self.floor_sigma
+        return torch.cat([r.reshape(-1), hold * (x[4:] - centre) / self.half, (x[3] / 30.0)[None], fl])
+
+    def solve_held(self, x0, Y, ok, centre, hold: float, *, iters: int = 25, chunk: int = 2048):
+        """122mz: every row from ``x0``, each posture pulled to its own ``centre`` (N, posture)."""
+        out = []
+        for a in range(0, len(x0), chunk):
+            s = slice(a, a + chunk)
+            c = torch.as_tensor(np.asarray(centre)[s], dtype=torch.float64, device=self.device)
+            h = torch.full((len(c),), float(hold), dtype=torch.float64, device=self.device)
+            out.append(self.solve(x0[s], Y[s], ok[s], iters=iters, held=(c, h))[0])
+        return np.concatenate(out)
+
     def residual(self, x, Y, ok):
         P, fz = self._world(x)
         r = ((P - Y) / 4.0) * self.wt * ok[:, None]
@@ -258,16 +275,17 @@ class RigProblem:
         return torch.sqrt((d2 * okt).sum(1) / torch.clamp(okt.sum(1), min=1)).cpu().numpy()
 
     # -- many frames ------------------------------------------------------ #
-    def solve(self, x0, Y, ok, *, iters: int = 40, lam0: float = 1e-3):
+    def solve(self, x0, Y, ok, *, iters: int = 40, lam0: float = 1e-3, held=None):
         """Bounded Levenberg–Marquardt for every row: ``x0`` (N, n), ``Y`` (N, M, 3), ``ok`` (N, M)."""
         dt, dev = torch.float64, self.device
         x = torch.as_tensor(np.clip(x0, self.lo_np + 1e-9, self.hi_np - 1e-9), dtype=dt, device=dev)
         Y = torch.as_tensor(np.nan_to_num(Y), dtype=dt, device=dev)
         ok = torch.as_tensor(ok, dtype=dt, device=dev)
-        res = vmap(self.residual)
-        jac = vmap(jacfwd(self.residual, argnums=0))
+        fn = self.residual if held is None else self.residual_held
+        res, jac = vmap(fn), vmap(jacfwd(fn, argnums=0))
+        more = (lambda i: ()) if held is None else (lambda i: tuple(h[i] for h in held))
         lam = torch.full((len(x),), lam0, dtype=dt, device=dev)
-        r = res(x, Y, ok)
+        r = res(x, Y, ok, *more(slice(None)))
         cost = 0.5 * (r * r).sum(1)
         active = torch.ones(len(x), dtype=torch.bool, device=dev)
         eye = torch.eye(self.n, dtype=dt, device=dev)
@@ -276,7 +294,7 @@ class RigProblem:
             if len(ia) == 0:
                 break
             xa, Ya, oka = x[ia], Y[ia], ok[ia]
-            J = jac(xa, Ya, oka)                                    # (Na, m, n)
+            J = jac(xa, Ya, oka, *more(ia))                                    # (Na, m, n)
             ra = r[ia]
             A = J.transpose(1, 2) @ J
             g = (J.transpose(1, 2) @ ra[:, :, None])[:, :, 0]
@@ -284,7 +302,7 @@ class RigProblem:
             la = lam[ia]
             step = torch.linalg.solve(A + la[:, None, None] * (D[:, :, None] * eye), -g[:, :, None])[:, :, 0]
             xn = torch.maximum(torch.minimum(xa + step, self.hi), self.lo)
-            rn = res(xn, Ya, oka)
+            rn = res(xn, Ya, oka, *more(ia))
             cn = 0.5 * (rn * rn).sum(1)
             better = cn < cost[ia]
             rel = (cost[ia] - cn) / torch.clamp(cost[ia], min=1e-12)
@@ -344,10 +362,8 @@ def fit_rig_frames(posed, frames, *, device: str = "auto", chunk: int = 2048, it
         part = rows[c0:c0 + chunk]
         idx = np.array([i for _, i in part])
         Y = clip_targets(pose.xyz[idx][:, names_ix], zlo, zhi)             # 122le
-        ok = np.isfinite(Y).all(2)
-        if pose.likelihood is not None:
-            ok &= ~(pose.likelihood[idx][:, names_ix] < 0.5)
-        use = ok.sum(1) >= 3
+        ok = np.isfinite(Y).all(2) * posed.trust(idx)                      # 122mz: by its probability
+        use = (ok >= 0.5).sum(1) >= 3
         if not use.any():
             continue
         Y, ok = Y[use], ok[use]

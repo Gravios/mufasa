@@ -306,6 +306,7 @@ class PosedRig:
         self.prior_centre = dict(self.rig.prior_centre)
         self.size = float(size) if size else self._estimate_size(rest)
         self._cache = PoseCache()                 # 122lb: shared with the background fit thread
+        self._trust = None                        # 122mz
         self._to_the_labels()                     # 122my
         self.weight = np.where(np.isin(self.names, BACK_LABELS) & self._on_skin, BACK_WEIGHT, 1.0)
         self.good_mm = 12.0                    # a start within this marker error ends the search
@@ -450,9 +451,9 @@ class PosedRig:
         from mufasa.pose3d.rig_floor import clip_targets, floor_residual
         Y = clip_targets(self.pose.xyz[i, self._col], self._zlo, self._zhi)
         ok = np.isfinite(Y).all(1)
-        if self.pose.likelihood is not None:
-            ok &= ~(self.pose.likelihood[i, self._col] < 0.5)
-        if ok.sum() < 3:
+        w = self.trust(i) * ok                                       # 122mz: by its probability
+        ok = w > 0
+        if (w >= 0.5).sum() < 3:
             return None
         from scipy.optimize import least_squares
         lo = np.r_[-np.inf, -np.inf, -np.inf, -60.0, [p[1] for p in self.posture]]
@@ -462,7 +463,7 @@ class PosedRig:
 
         def res(x):
             P, G, p = self._markers_world(x)
-            r = ((P[ok] - Y[ok]) * self.weight[ok, None] / 4.0).ravel()                      # 4 mm
+            r = ((P[ok] - Y[ok]) * (self.weight * w)[ok, None] / 4.0).ravel()                      # 4 mm
             fl = floor_residual(self._probe_z(G, p, x[3]))           # 122le: not under the floor
             return np.r_[r, 0.3 * (x[4:] - mid) / half, x[3] / 30.0, fl]
         nf = self._cache.nearest(frame, 30)
@@ -499,6 +500,40 @@ class PosedRig:
         x[0] = (x[0] + math.pi) % (2 * math.pi) - math.pi
         self._cache[frame] = (x, rms)
         return (x, rms)
+
+    def trust(self, rows) -> np.ndarray:
+        """122mz: how much each label counts (0–1), from its probability."""
+        from mufasa.pose3d.model_fill import pose_trust
+        if self._trust is None:
+            t = pose_trust(self.pose)
+            self._trust = np.ones(np.shape(self.pose.xyz)[:2]) if t is None else t
+        return self._trust[rows][..., self._col]
+
+    def refit_held(self, frames, x0, centre, hold: float, *, device: str = "auto", trust=None) -> np.ndarray:
+        """122mz: ``frames`` (their fits ``x0``) solved again, the posture pulled to ``centre`` (N, posture) by
+        ``hold`` (the usual pull to rest is 0.3): what no trusted label shows stays as before and after."""
+        from mufasa.pose3d import rig_batch
+        from mufasa.pose3d.rig_floor import clip_targets, floor_residual
+        rows = np.array([self.pose.row(int(f)) for f in frames])
+        Y = clip_targets(self.pose.xyz[rows][:, self._col], self._zlo, self._zhi)
+        w = (self.trust(rows) if trust is None else trust) * np.isfinite(Y).all(2)
+        s0 = np.array(x0, float)
+        s0[:, 4:] = centre
+        if rig_batch.available():
+            return rig_batch.RigProblem(self, device).solve_held(s0, Y, w, centre, hold)
+        from scipy.optimize import least_squares
+        lo = np.r_[-np.inf, -np.inf, -np.inf, -60.0, [p[1] for p in self.posture]]
+        hi = np.r_[np.inf, np.inf, np.inf, 60.0, [p[2] for p in self.posture]]
+        half = np.array([(p[2] - p[1]) / 2 or 1.0 for p in self.posture])
+        out = []
+        for x, y, v, c in zip(s0, np.nan_to_num(Y), w, centre, strict=True):
+            def res(q, y=y, v=v, c=c):
+                P, G, p = self._markers_world(q)
+                return np.r_[((P - y) * (self.weight * v)[:, None] / 4.0).ravel(), hold * (q[4:] - c) / half,
+                             q[3] / 30.0, floor_residual(self._probe_z(G, p, q[3]))]
+            out.append(least_squares(res, np.clip(x, lo + 1e-9, hi - 1e-9), bounds=(lo, hi), max_nfev=25,
+                                     x_scale="jac").x)
+        return np.array(out)
 
     def fit_frames(self, frames, *, device: str = "auto", progress=None, stop=None) -> int:
         """Patch 122ky: pose many frames at once — batched in PyTorch (on a CUDA GPU when there is

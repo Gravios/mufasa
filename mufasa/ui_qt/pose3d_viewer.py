@@ -204,6 +204,9 @@ def load_pose3d(path) -> Pose3D:
         box = tuple(tuple(float(v) for v in meta[k]) for k in ("box_x", "box_y", "box_z"))
     pose = Pose3D(names, xyz[order], frames[order], lk, edges, box,
                   meta.get("camera"), meta.get("units", "mm"), meta)
+    fm = np.stack([df[n + "_from_model"].to_numpy(float) if n + "_from_model" in df.columns else np.zeros(len(df))
+                   for n in names], 1)[order]
+    object.__setattr__(pose, "from_model", fm if fm.any() else None)                         # 122mz
     object.__setattr__(pose, "box_tilt_deg", float(meta.get("box_tilt_deg", 0.0) or 0.0))   # 122lq
     return pose
 
@@ -487,7 +490,10 @@ class Volume3DWidget(QWidget):
             return None, None
         X = self.pose.xyz[i].copy()
         if self.pose.likelihood is not None and self.p_threshold > 0:
-            X[self.pose.likelihood[i] < self.p_threshold] = np.nan
+            hide = self.pose.likelihood[i] < self.p_threshold
+            if getattr(self.pose, "from_model", None) is not None:
+                hide &= self.pose.from_model[i] < 0.5                 # 122mz: the body model put it there
+            X[hide] = np.nan
         return X, i
 
     # -- painting --------------------------------------------------------- #

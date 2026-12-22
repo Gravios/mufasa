@@ -50,6 +50,7 @@ class RunSettings:
     mode: str = "mono"                 # "mono" | "stereo"
     mono: MonoConfig = field(default_factory=MonoConfig)
     kalman: Kalman3DConfig | None = field(default_factory=Kalman3DConfig)
+    model_fill: bool = True            # 122mz: labels the tracking is unsure of go where the body has them
     stereo_likelihood: float = 0.6
     stereo_max_reproj_px: float = 15.0
     # processes: several videos run at once; a single video splits its
@@ -178,6 +179,12 @@ def run_job(job: Job, settings: RunSettings, out_dir, progress=None) -> dict:
         df, kinfo = smooth_pose3d_frame(df, names, settings.kalman, center)
         rep["kalman3d"] = kinfo
         method += f"; 3-D Kalman (RTS) smoothing σa={settings.kalman.sigma_a:g}"
+    if settings.model_fill:                                       # 122mz: the unsure labels on the body
+        from mufasa.pose3d.model_fill import fill_from_model
+        dev = {"cuda": "cuda", "auto": "auto"}.get(settings.mono.device, "cpu")
+        df, rep["model_fill"] = fill_from_model(df, names, fps=settings.mono.fps, device=dev,
+                                                progress=lambda s: say(f"{job.stem}: {s}"))
+        method += "; labels of low probability placed by the body model"
     # 122le: every label within its height range and above the floor, along its ray (smoothing
     # can carry labels out again; the reconstruction keeps only the trunk and the head in range)
     from mufasa.pose3d.mono import enforce_heights

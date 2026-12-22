@@ -110,6 +110,35 @@ lands on the 2-D labels.
 5. **Tail.** Each tail label hangs as low as possible on its line of
    sight without the tail stretching (lengths measured from the session).
 
+6. **Unsure labels on the body** (patch 122mz; `mufasa.pose3d.model_fill`).
+   Each label has a trust from its probability: none at 0.3 and below, full
+   from 0.8. The drawn rat's body is fitted to the labels by their trust,
+   what no trusted label shows is held to the posture before and after,
+   and an unsure label goes to its place on that body, joined to its sure
+   track at both ends. Sure labels do not move. If the whole rat is lost,
+   the body is carried over up to 0.5 s; longer gaps stay as they were.
+   `<label>_from_model` says how much of a label is the model's (0–1);
+   `<label>_likelihood` stays the tracking's. The 3-D viewer weighs labels
+   the same way. `mufasa-pose3d infer --no-model-fill` turns it off.
+
+   Where the body is far off the labels it does have (25 to 45 mm), the
+   model is not believed and the label stays on the line between its
+   confident frames, as before.
+
+   Checked by hiding sure labels on ten recordings (1000 frames each) and
+   placing them again; mean distance from where they were, the straight
+   line used before against the model:
+
+   | Gap | Rat mostly still | Rat walking |
+   |---|---|---|
+   | 8 frames | 4.4 → 3.7 mm | 19.9 → 18.5 mm |
+   | 20 frames | 8.6 → 7.0 mm | 18.4 → 14.2 mm |
+   | 45 frames | 11.7 → 8.6 mm | – |
+
+   The back and the hips gain most when walking. The head's turn cannot be
+   seen without its labels and stays the least certain (15–20 mm walking,
+   median). On a still rat the median for 20 frames is 1.4 mm worse.
+
 **Anatomical limits** (*anatomical limits (virtual rodent)*, on by
 default; patch 122kr). DeepMind's virtual rodent — a rat skeleton with
 every joint's range and a skin, from dm_control (Merel et al. 2020;

@@ -97,6 +97,9 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--body-scale", type=float, default=1.0)
     i.add_argument("--wall-tolerance", type=float, default=20.0,
                    help="mm a label may sit beyond a wall before it pushes back")
+    i.add_argument("--no-model-fill", action="store_true",
+                   help="leave labels of low probability where the tracking or the line between puts them "
+                        "(default: where the body model has them)")
     i.add_argument("--no-trunk-prior", action="store_true")
     i.add_argument("--no-spine-chain", action="store_true")
     i.add_argument("--no-anatomy", action="store_true",
@@ -246,7 +249,7 @@ def settings_from(a):
                       anatomy=None if a.no_anatomy else "virtual_rodent", anatomy_scale=a.anatomy_scale)
     kal = None if a.no_kalman else Kalman3DConfig(fps=a.fps, sigma_a=a.sigma_a)
     return RunSettings(mode="stereo" if a.stereo else "mono", mono=mono, kalman=kal,
-                       workers=a.workers if a.workers else default_workers())
+                       model_fill=not getattr(a, "no_model_fill", False), workers=a.workers if a.workers else default_workers())
 
 
 def main(argv: list[str] | None = None) -> int:

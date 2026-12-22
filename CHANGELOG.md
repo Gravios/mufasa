@@ -19,6 +19,16 @@ to pick up next time. Keep entries dated and grouped by patch series so
 * The gait's own size (`animal_size`) is unchanged.
 * `tests/smoke_122my_back_on_the_skin.py`: 8 checks.
 
+**122mz — where the tracking is unsure of a label, the body model says where it is.**
+* User: "Also where the markers have low probability the biomechanical model should take precedence".
+* `mufasa/pose3d/model_fill.py`, after the smoothing in `mufasa-pose3d infer` (one camera or two); new columns
+  `<label>_from_model`; `--no-model-fill`. The drawn rat's fits (per frame and batched) weigh each label by its
+  probability instead of dropping it below 0.5.
+* First tries placed hidden labels worse than the straight line: the body fitted without a label sits
+  differently, and in a rear with flickering probabilities it flipped round. The label's distance from the body is now taken beside the gap with the same labels missing, each gap's fit starts from the body either side, and a body that does not fit
+  the labels it has is not believed.
+* `tests/smoke_122mz_model_where_unsure.py`: 8 checks.
+
 ## Session 2026-12-21 — the runway from above; the gait model calibrated on its footfalls
 
 **122mq — `scripts/estimate_testes.py`: the testes in every frame from the hips and the tail's base.**
