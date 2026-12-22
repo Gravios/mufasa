@@ -312,23 +312,45 @@ def line_fit(x, y) -> tuple[float, float, int]:
 
 
 def phases(m: pd.DataFrame) -> dict:
-    """Touch-downs within the stride from each walking LH touch-down to the next (0…1)."""
-    w = m[m.walking].sort_values("t_on")
-    lh = w[w.paw == "LH"].t_on.to_numpy()
+    """Touch-downs within the stride from each walking LH touch-down to the next (0…1), within each
+    session (every session's clock starts at 0: pooled, one session's touch-downs would fall in
+    another's strides)."""
     out = {p: [] for p in ("RH", "LF", "RF")}
-    for a, b in zip(lh[:-1], lh[1:], strict=True):
-        if not 0.2 < b - a < 1.0:
-            continue
-        for p in out:
-            t = w[(w.paw == p) & (w.t_on >= a) & (w.t_on < b)].t_on.to_numpy()
-            if len(t):
-                out[p].append((t[0] - a) / (b - a))
+    groups = m[m.walking].groupby("session") if "session" in m else [(None, m[m.walking])]
+    for _, w in groups:
+        w = w.sort_values("t_on")
+        lh = w[w.paw == "LH"].t_on.to_numpy()
+        for a, b in zip(lh[:-1], lh[1:], strict=True):
+            if not 0.2 < b - a < 1.0:
+                continue
+            for p in out:
+                t = w[(w.paw == p) & (w.t_on >= a) & (w.t_on < b)].t_on.to_numpy()
+                if len(t):
+                    out[p].append((t[0] - a) / (b - a))
     res = {"LH": 0.0}
     for p, v in out.items():
         if len(v) >= 5:
             ang = 2 * np.pi * np.asarray(v)
             res[p] = float((np.arctan2(np.sin(ang).mean(), np.cos(ang).mean()) / (2 * np.pi)) % 1.0)
     return res
+
+
+def phase_spread(m: pd.DataFrame) -> dict:
+    """Per paw: strides and how tightly their phases agree (the mean resultant length, 0…1)."""
+    out = {}
+    for p in ("RH", "LF", "RF"):
+        v = []
+        for _, w in (m[m.walking].groupby("session") if "session" in m else [(None, m[m.walking])]):
+            w = w.sort_values("t_on")
+            lh = w[w.paw == "LH"].t_on.to_numpy()
+            for a, b in zip(lh[:-1], lh[1:], strict=True):
+                t = w[(w.paw == p) & (w.t_on >= a) & (w.t_on < b)].t_on.to_numpy()
+                if 0.2 < b - a < 1.0 and len(t):
+                    v.append((t[0] - a) / (b - a))
+        ang = 2 * np.pi * np.asarray(v)
+        out[p] = {"strides": len(v), "R": round(float(np.hypot(np.cos(ang).mean(), np.sin(ang).mean())), 2)
+                  if len(v) else None}
+    return out
 
 
 SPEED = "speed_mm_s"        # the laws' speed: the plates' (the walking path's), not the 3-D limb speed (noisier)
@@ -379,6 +401,7 @@ def fit_bounds(m: pd.DataFrame, walk_mm_s: float = 100.0) -> tuple[dict, dict]:
     ph = phases(m)
     if len(ph) == 4:
         b["phase_offsets"] = {p: round(v, 3) for p, v in ph.items()}
+    info["phase_offsets"] = phase_spread(m)
     b["duty_fore"] = None
     b["duty_hind"] = None
     unknown = set(b) - set(BOUNDS)
